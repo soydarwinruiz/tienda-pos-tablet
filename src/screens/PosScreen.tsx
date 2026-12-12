@@ -3,6 +3,8 @@ import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -256,7 +258,7 @@ export function PosScreen({
           <Ionicons name="search-outline" size={20} color={COLORS.textMuted} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Buscar producto o escanear código (USB/BT)..."
+            placeholder={isTablet ? 'Buscar producto o escanear código (USB/BT)...' : 'Buscar o código...'}
             placeholderTextColor={COLORS.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -278,7 +280,7 @@ export function PosScreen({
 
         <Pressable onPress={() => setScannerOpen(true)} style={styles.cameraScanBtn}>
           <Ionicons name="barcode-outline" size={22} color={COLORS.white} />
-          <Text style={styles.cameraScanText}>Cámara</Text>
+          {isTablet ? <Text style={styles.cameraScanText}>Cámara</Text> : null}
         </Pressable>
       </View>
 
@@ -384,8 +386,230 @@ export function PosScreen({
     </View>
   );
 
+  const cartItemsContent =
+    cart.length === 0 ? (
+      <View style={styles.cartEmpty}>
+        <Ionicons name="basket-outline" size={44} color={COLORS.textMuted} />
+        <Text style={styles.emptyText}>Toca productos o escanea para agregar al cobro</Text>
+      </View>
+    ) : (
+      cart.map((item) => {
+        const line = calculateLineSubtotal(item);
+        return (
+          <View key={item.productId} style={styles.cartItem}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.cartItemName} numberOfLines={1}>
+                {item.name}
+              </Text>
+              <View style={styles.cartItemSubRow}>
+                <Text style={styles.cartItemPrice}>
+                  {formatCurrency(item.unitPrice, c)} c/u
+                </Text>
+                <Pressable
+                  onPress={() => cycleLineDiscount(item.productId)}
+                  style={[
+                    styles.lineDiscBadge,
+                    item.discountPercent > 0 && styles.lineDiscBadgeActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.lineDiscText,
+                      item.discountPercent > 0 && { color: COLORS.primaryDark },
+                    ]}
+                  >
+                    {item.discountPercent > 0 ? `-${item.discountPercent}%` : '% desc'}
+                  </Text>
+                </Pressable>
+              </View>
+            </View>
+
+            <View style={styles.qtyStepper}>
+              <Pressable
+                onPress={() => updateCartQuantity(item.productId, -1)}
+                style={styles.qtyBtn}
+              >
+                <Ionicons name="remove" size={18} color={COLORS.text} />
+              </Pressable>
+              <Text style={styles.qtyText}>{item.quantity}</Text>
+              <Pressable
+                onPress={() => updateCartQuantity(item.productId, 1)}
+                style={styles.qtyBtn}
+              >
+                <Ionicons name="add" size={18} color={COLORS.text} />
+              </Pressable>
+            </View>
+
+            <Text style={styles.cartLineTotal}>{formatCurrency(line.net, c)}</Text>
+          </View>
+        );
+      })
+    );
+
+  const checkoutDetailsContent = (
+    <View style={styles.checkoutBox}>
+      <View style={styles.discountRow}>
+        <Text style={styles.smallLabel}>Desc. global:</Text>
+        <View style={styles.discPills}>
+          {DISCOUNT_PRESETS.map((pct) => (
+            <Pressable
+              key={pct}
+              onPress={() => setGlobalDiscount(pct)}
+              style={[styles.discPill, globalDiscount === pct && styles.discPillActive]}
+            >
+              <Text
+                style={[
+                  styles.discPillText,
+                  globalDiscount === pct && styles.discPillTextActive,
+                ]}
+              >
+                {pct === 0 ? '0%' : `-${pct}%`}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      </View>
+
+      <View style={styles.summaryRows}>
+        <View style={styles.summaryRow}>
+          <Text style={styles.summaryLabel}>Subtotal</Text>
+          <Text style={styles.summaryValue}>{formatCurrency(totals.netSubtotal, c)}</Text>
+        </View>
+        {totals.discountTotal > 0 ? (
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Descuento</Text>
+            <Text style={[styles.summaryValue, { color: COLORS.success }]}>
+              -{formatCurrency(totals.discountTotal, c)}
+            </Text>
+          </View>
+        ) : null}
+        {settings.taxRatePercent > 0 ? (
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>
+              Impuesto ({settings.taxRatePercent}%{settings.taxIncluded ? ' incl.' : ''})
+            </Text>
+            <Text style={styles.summaryValue}>{formatCurrency(totals.taxAmount, c)}</Text>
+          </View>
+        ) : null}
+        <View style={styles.totalRow}>
+          <Text style={styles.totalLabel}>TOTAL</Text>
+          <Text style={styles.totalValue}>{formatCurrency(totals.total, c)}</Text>
+        </View>
+      </View>
+
+      <View style={styles.paymentMethods}>
+        {(
+          [
+            { id: 'cash', label: 'Efectivo', icon: 'cash-outline' },
+            { id: 'card', label: 'Tarjeta', icon: 'card-outline' },
+            { id: 'transfer', label: 'Transf.', icon: 'phone-portrait-outline' },
+          ] as const
+        ).map((m) => {
+          const active = paymentMethod === m.id;
+          return (
+            <Pressable
+              key={m.id}
+              onPress={() => setPaymentMethod(m.id)}
+              style={[styles.payChip, active && styles.payChipActive]}
+            >
+              <Ionicons
+                name={m.icon}
+                size={17}
+                color={active ? COLORS.white : COLORS.text}
+              />
+              <Text style={[styles.payChipText, active && styles.payChipTextActive]}>
+                {m.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {paymentMethod === 'cash' ? (
+        <View style={styles.cashBox}>
+          <View style={styles.cashInputRow}>
+            <TextInput
+              style={styles.cashInput}
+              value={cashReceivedText}
+              onChangeText={setCashReceivedText}
+              keyboardType="decimal-pad"
+              placeholder={`Recibido (${c})`}
+              placeholderTextColor={COLORS.textMuted}
+            />
+            <View style={styles.changeDisplay}>
+              <Text style={styles.changeLabel}>
+                {changeInfo.isSufficient ? 'Cambio' : 'Falta'}
+              </Text>
+              <Text
+                style={[
+                  styles.changeValue,
+                  !changeInfo.isSufficient && totals.total > 0
+                    ? { color: COLORS.danger }
+                    : { color: COLORS.success },
+                ]}
+              >
+                {formatCurrency(
+                  changeInfo.isSufficient ? changeInfo.change : changeInfo.missing,
+                  c
+                )}
+              </Text>
+            </View>
+          </View>
+
+          <View style={styles.quickCashRow}>
+            <Pressable
+              onPress={() => setCashReceivedText(totals.total.toFixed(2))}
+              style={styles.quickCashBtn}
+            >
+              <Text style={styles.quickCashText}>Exacto</Text>
+            </Pressable>
+            {[20, 50, 100, 200, 500].map((bill) => (
+              <Pressable
+                key={bill}
+                onPress={() => setCashReceivedText(String(bill))}
+                style={styles.quickCashBtn}
+              >
+                <Text style={styles.quickCashText}>
+                  {c}
+                  {bill}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      <TextInput
+        style={styles.customerInput}
+        value={customerName}
+        onChangeText={setCustomerName}
+        placeholder="Cliente o nota (opcional)"
+        placeholderTextColor={COLORS.textMuted}
+      />
+    </View>
+  );
+
+  const chargeButton = (
+    <Pressable
+      onPress={() => void handleCheckout()}
+      disabled={processing || cart.length === 0}
+      style={[
+        styles.chargeBtn,
+        (processing || cart.length === 0) && styles.chargeBtnDisabled,
+      ]}
+    >
+      <Ionicons name="checkmark-circle-outline" size={24} color={COLORS.white} />
+      <Text style={styles.chargeBtnText}>
+        {processing ? 'Registrando...' : `Cobrar ${formatCurrency(totals.total, c)}`}
+      </Text>
+    </Pressable>
+  );
+
   const cartPane = (
-    <View style={styles.cartPane}>
+    <KeyboardAvoidingView
+      style={styles.cartPane}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
       <View style={styles.cartHeader}>
         <View style={styles.cartTitleRow}>
           <Ionicons name="cart-outline" size={22} color={COLORS.primary} />
@@ -399,224 +623,32 @@ export function PosScreen({
         ) : null}
       </View>
 
-      <ScrollView style={styles.cartList} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
-        {cart.length === 0 ? (
-          <View style={styles.cartEmpty}>
-            <Ionicons name="basket-outline" size={44} color={COLORS.textMuted} />
-            <Text style={styles.emptyText}>Toca productos o escanea para agregar al cobro</Text>
-          </View>
-        ) : (
-          cart.map((item) => {
-            const line = calculateLineSubtotal(item);
-            return (
-              <View key={item.productId} style={styles.cartItem}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.cartItemName} numberOfLines={1}>
-                    {item.name}
-                  </Text>
-                  <View style={styles.cartItemSubRow}>
-                    <Text style={styles.cartItemPrice}>
-                      {formatCurrency(item.unitPrice, c)} c/u
-                    </Text>
-                    <Pressable
-                      onPress={() => cycleLineDiscount(item.productId)}
-                      style={[
-                        styles.lineDiscBadge,
-                        item.discountPercent > 0 && styles.lineDiscBadgeActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.lineDiscText,
-                          item.discountPercent > 0 && { color: COLORS.primaryDark },
-                        ]}
-                      >
-                        {item.discountPercent > 0 ? `-${item.discountPercent}%` : '% desc'}
-                      </Text>
-                    </Pressable>
-                  </View>
-                </View>
-
-                <View style={styles.qtyStepper}>
-                  <Pressable
-                    onPress={() => updateCartQuantity(item.productId, -1)}
-                    style={styles.qtyBtn}
-                  >
-                    <Ionicons name="remove" size={18} color={COLORS.text} />
-                  </Pressable>
-                  <Text style={styles.qtyText}>{item.quantity}</Text>
-                  <Pressable
-                    onPress={() => updateCartQuantity(item.productId, 1)}
-                    style={styles.qtyBtn}
-                  >
-                    <Ionicons name="add" size={18} color={COLORS.text} />
-                  </Pressable>
-                </View>
-
-                <Text style={styles.cartLineTotal}>{formatCurrency(line.net, c)}</Text>
-              </View>
-            );
-          })
-        )}
-      </ScrollView>
-
-      <View style={styles.checkoutBox}>
-        <View style={styles.discountRow}>
-          <Text style={styles.smallLabel}>Desc. global:</Text>
-          <View style={styles.discPills}>
-            {DISCOUNT_PRESETS.map((pct) => (
-              <Pressable
-                key={pct}
-                onPress={() => setGlobalDiscount(pct)}
-                style={[styles.discPill, globalDiscount === pct && styles.discPillActive]}
-              >
-                <Text
-                  style={[
-                    styles.discPillText,
-                    globalDiscount === pct && styles.discPillTextActive,
-                  ]}
-                >
-                  {pct === 0 ? '0%' : `-${pct}%`}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.summaryRows}>
-          <View style={styles.summaryRow}>
-            <Text style={styles.summaryLabel}>Subtotal</Text>
-            <Text style={styles.summaryValue}>{formatCurrency(totals.netSubtotal, c)}</Text>
-          </View>
-          {totals.discountTotal > 0 ? (
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>Descuento</Text>
-              <Text style={[styles.summaryValue, { color: COLORS.success }]}>
-                -{formatCurrency(totals.discountTotal, c)}
-              </Text>
-            </View>
-          ) : null}
-          {settings.taxRatePercent > 0 ? (
-            <View style={styles.summaryRow}>
-              <Text style={styles.summaryLabel}>
-                Impuesto ({settings.taxRatePercent}%{settings.taxIncluded ? ' incl.' : ''})
-              </Text>
-              <Text style={styles.summaryValue}>{formatCurrency(totals.taxAmount, c)}</Text>
-            </View>
-          ) : null}
-          <View style={styles.totalRow}>
-            <Text style={styles.totalLabel}>TOTAL</Text>
-            <Text style={styles.totalValue}>{formatCurrency(totals.total, c)}</Text>
-          </View>
-        </View>
-
-        <View style={styles.paymentMethods}>
-          {(
-            [
-              { id: 'cash', label: 'Efectivo', icon: 'cash-outline' },
-              { id: 'card', label: 'Tarjeta', icon: 'card-outline' },
-              { id: 'transfer', label: 'Transf.', icon: 'phone-portrait-outline' },
-            ] as const
-          ).map((m) => {
-            const active = paymentMethod === m.id;
-            return (
-              <Pressable
-                key={m.id}
-                onPress={() => setPaymentMethod(m.id)}
-                style={[styles.payChip, active && styles.payChipActive]}
-              >
-                <Ionicons
-                  name={m.icon}
-                  size={17}
-                  color={active ? COLORS.white : COLORS.text}
-                />
-                <Text style={[styles.payChipText, active && styles.payChipTextActive]}>
-                  {m.label}
-                </Text>
-              </Pressable>
-            );
-          })}
-        </View>
-
-        {paymentMethod === 'cash' ? (
-          <View style={styles.cashBox}>
-            <View style={styles.cashInputRow}>
-              <TextInput
-                style={styles.cashInput}
-                value={cashReceivedText}
-                onChangeText={setCashReceivedText}
-                keyboardType="decimal-pad"
-                placeholder={`Recibido (${c})`}
-                placeholderTextColor={COLORS.textMuted}
-              />
-              <View style={styles.changeDisplay}>
-                <Text style={styles.changeLabel}>
-                  {changeInfo.isSufficient ? 'Cambio' : 'Falta'}
-                </Text>
-                <Text
-                  style={[
-                    styles.changeValue,
-                    !changeInfo.isSufficient && totals.total > 0
-                      ? { color: COLORS.danger }
-                      : { color: COLORS.success },
-                  ]}
-                >
-                  {formatCurrency(
-                    changeInfo.isSufficient ? changeInfo.change : changeInfo.missing,
-                    c
-                  )}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.quickCashRow}>
-              <Pressable
-                onPress={() => setCashReceivedText(totals.total.toFixed(2))}
-                style={styles.quickCashBtn}
-              >
-                <Text style={styles.quickCashText}>Exacto</Text>
-              </Pressable>
-              {[20, 50, 100, 200, 500].map((bill) => (
-                <Pressable
-                  key={bill}
-                  onPress={() => setCashReceivedText(String(bill))}
-                  style={styles.quickCashBtn}
-                >
-                  <Text style={styles.quickCashText}>
-                    {c}
-                    {bill}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          </View>
-        ) : null}
-
-        <TextInput
-          style={styles.customerInput}
-          value={customerName}
-          onChangeText={setCustomerName}
-          placeholder="Cliente o nota (opcional)"
-          placeholderTextColor={COLORS.textMuted}
-        />
-
-        <Pressable
-          onPress={() => void handleCheckout()}
-          disabled={processing || cart.length === 0}
-          style={[
-            styles.chargeBtn,
-            (processing || cart.length === 0) && styles.chargeBtnDisabled,
-          ]}
-        >
-          <Ionicons name="checkmark-circle-outline" size={24} color={COLORS.white} />
-          <Text style={styles.chargeBtnText}>
-            {processing
-              ? 'Registrando...'
-              : `Cobrar ${formatCurrency(totals.total, c)}`}
-          </Text>
-        </Pressable>
-      </View>
-    </View>
+      {isTablet ? (
+        <>
+          <ScrollView
+            style={styles.cartList}
+            contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {cartItemsContent}
+          </ScrollView>
+          {checkoutDetailsContent}
+          {chargeButton}
+        </>
+      ) : (
+        <>
+          <ScrollView
+            style={styles.cartList}
+            contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
+            keyboardShouldPersistTaps="handled"
+          >
+            {cartItemsContent}
+            {checkoutDetailsContent}
+          </ScrollView>
+          {chargeButton}
+        </>
+      )}
+    </KeyboardAvoidingView>
   );
 
   return (
@@ -658,7 +690,7 @@ export function PosScreen({
         </View>
       ) : null}
 
-      <View style={styles.body}>
+      <View style={[styles.body, !isTablet && { padding: 10 }]}>
         {isTablet ? (
           <>
             {catalogPane}

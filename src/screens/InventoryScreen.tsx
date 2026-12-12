@@ -3,7 +3,9 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -409,7 +411,10 @@ export function InventoryScreen({
         animationType="fade"
         onRequestClose={() => setStockModalProduct(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.stockModalCard}>
             <Text style={styles.modalTitle}>Ajustar stock</Text>
             <Text style={styles.modalSub}>{stockModalProduct?.name}</Text>
@@ -446,7 +451,7 @@ export function InventoryScreen({
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -516,7 +521,7 @@ const styles = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
-    minWidth: 150,
+    minWidth: 140,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.lg,
     borderWidth: 1,
@@ -530,7 +535,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   kpiValue: {
-    fontSize: 20,
+    fontSize: 18,
     fontWeight: '800',
     color: COLORS.text,
   },

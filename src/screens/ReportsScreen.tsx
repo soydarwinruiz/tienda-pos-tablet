@@ -2,7 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -342,7 +344,10 @@ export function ReportsScreen({
         animationType="fade"
         onRequestClose={() => setCashModalType(null)}
       >
-        <View style={styles.modalBackdrop}>
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
           <View style={styles.modalCard}>
             <Text style={styles.modalTitle}>
               {cashModalType === 'out'
@@ -414,7 +419,7 @@ export function ReportsScreen({
               </Pressable>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
   );
@@ -491,12 +496,12 @@ const styles = StyleSheet.create({
   },
   kpiCard: {
     flex: 1,
-    minWidth: 160,
+    minWidth: 145,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.lg,
     borderWidth: 1,
     borderColor: COLORS.border,
-    padding: 14,
+    padding: 13,
     gap: 3,
   },
   kpiLabel: {
@@ -505,7 +510,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   kpiValue: {
-    fontSize: 22,
+    fontSize: 20,
     fontWeight: '900',
     color: COLORS.text,
   },
@@ -520,7 +525,7 @@ const styles = StyleSheet.create({
   },
   panelCard: {
     flex: 1,
-    minWidth: 290,
+    minWidth: 260,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.lg,
     borderWidth: 1,

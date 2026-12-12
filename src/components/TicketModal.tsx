@@ -180,7 +180,7 @@ export function TicketModal({ sale, settings, onClose }: TicketModalProps) {
               style={[styles.actionBtn, styles.shareBtn]}
             >
               <Ionicons name="share-social-outline" size={20} color={COLORS.text} />
-              <Text style={[styles.actionText, { color: COLORS.text }]}>Compartir PDF</Text>
+              <Text style={[styles.actionText, { color: COLORS.text }]}>PDF</Text>
             </Pressable>
             <Pressable onPress={onClose} style={[styles.actionBtn, styles.doneBtn]}>
               <Ionicons name="checkmark-circle-outline" size={20} color={COLORS.white} />
@@ -332,10 +332,12 @@ const styles = StyleSheet.create({
   },
   actions: {
     flexDirection: 'row',
-    gap: 10,
+    flexWrap: 'wrap',
+    gap: 8,
   },
   actionBtn: {
     flex: 1,
+    minWidth: 96,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',

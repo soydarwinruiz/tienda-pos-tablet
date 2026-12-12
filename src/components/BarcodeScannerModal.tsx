@@ -128,7 +128,7 @@ export function BarcodeScannerModal({
           <View style={styles.manualRow}>
             <TextInput
               style={styles.manualInput}
-              placeholder="O escribe / escanea con lector USB..."
+              placeholder="O escribe el código..."
               placeholderTextColor={COLORS.textMuted}
               value={manualCode}
               onChangeText={setManualCode}

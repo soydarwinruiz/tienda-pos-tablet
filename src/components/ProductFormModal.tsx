@@ -2,7 +2,9 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -117,7 +119,10 @@ export function ProductFormModal({
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
         <View style={styles.card}>
           <View style={styles.header}>
             <Text style={styles.title}>
@@ -154,7 +159,7 @@ export function ProductFormModal({
             </View>
 
             <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
+              <View style={{ minWidth: 180, flex: 1 }}>
                 <Text style={styles.label}>Categoría</Text>
                 <TextInput
                   style={styles.input}
@@ -189,7 +194,7 @@ export function ProductFormModal({
                 </ScrollView>
               </View>
 
-              <View style={{ width: 170 }}>
+              <View style={{ minWidth: 160, flex: 1 }}>
                 <Text style={styles.label}>Unidad</Text>
                 <View style={styles.chipsRow}>
                   {DEFAULT_UNITS.map((u) => (
@@ -208,7 +213,7 @@ export function ProductFormModal({
             </View>
 
             <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
+              <View style={{ minWidth: 135, flex: 1 }}>
                 <Text style={styles.label}>Precio de costo ({currencySymbol})</Text>
                 <TextInput
                   style={styles.input}
@@ -218,7 +223,7 @@ export function ProductFormModal({
                   placeholder="0.00"
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ minWidth: 135, flex: 1 }}>
                 <Text style={styles.label}>
                   Precio de venta ({currencySymbol}) *
                   {marginPct !== null ? `  · Margen ${marginPct}%` : ''}
@@ -234,7 +239,7 @@ export function ProductFormModal({
             </View>
 
             <View style={styles.twoCol}>
-              <View style={{ flex: 1 }}>
+              <View style={{ minWidth: 135, flex: 1 }}>
                 <Text style={styles.label}>Stock actual</Text>
                 <TextInput
                   style={styles.input}
@@ -244,7 +249,7 @@ export function ProductFormModal({
                   placeholder="0"
                 />
               </View>
-              <View style={{ flex: 1 }}>
+              <View style={{ minWidth: 135, flex: 1 }}>
                 <Text style={styles.label}>Stock mínimo (alerta)</Text>
                 <TextInput
                   style={styles.input}
@@ -286,7 +291,7 @@ export function ProductFormModal({
             </Pressable>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
 
       <BarcodeScannerModal
         visible={scannerOpen}

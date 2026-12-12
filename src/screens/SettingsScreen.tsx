@@ -140,11 +140,11 @@ export function SettingsScreen({
           <TextInput style={styles.input} value={storeAddress} onChangeText={setStoreAddress} />
 
           <View style={styles.twoCol}>
-            <View style={{ flex: 1 }}>
+            <View style={{ minWidth: 140, flex: 1 }}>
               <Text style={styles.label}>Teléfono</Text>
               <TextInput style={styles.input} value={storePhone} onChangeText={setStorePhone} />
             </View>
-            <View style={{ flex: 1 }}>
+            <View style={{ minWidth: 140, flex: 1 }}>
               <Text style={styles.label}>RFC / NIT / RUC (opcional)</Text>
               <TextInput style={styles.input} value={taxId} onChangeText={setTaxId} />
             </View>
@@ -318,7 +318,7 @@ const styles = StyleSheet.create({
   },
   card: {
     flex: 1,
-    minWidth: 300,
+    minWidth: 260,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.lg,
     borderWidth: 1,
@@ -348,6 +348,7 @@ const styles = StyleSheet.create({
   },
   twoCol: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   currencyRow: {
