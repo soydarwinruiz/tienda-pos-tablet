@@ -1,0 +1,59 @@
+name: Compilar APK Android
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout del repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'pnpm'
+
+      - name: Instalar dependencias
+        run: pnpm install --frozen-lockfile
+
+      - name: Verificar TypeScript y pruebas
+        run: |
+          pnpm run typecheck
+          pnpm test
+
+      - name: Configurar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Generar proyecto nativo Android (Expo Prebuild)
+        env:
+          EXPO_NO_TELEMETRY: '1'
+        run: pnpm exec expo prebuild --platform android --non-interactive
+
+      - name: Compilar APK Release (standalone)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Subir APK como artefacto descargable
+        uses: actions/upload-artifact@v4
+        with:
+          name: TiendaPOS-Tablet-APK
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error

@@ -1,0 +1,1179 @@
+import { Ionicons } from '@expo/vector-icons';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  FlatList,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
+import { COLORS, RADII } from '../theme';
+import { CartItem, PaymentMethod, Product, StoreSettings } from '../types/pos';
+import {
+  calculateCartTotals,
+  calculateChange,
+  calculateLineSubtotal,
+  formatCurrency,
+  isLowStock,
+} from '../utils/posCalculations';
+
+interface PosScreenProps {
+  products: Product[];
+  settings: StoreSettings;
+  isTablet: boolean;
+  onCompleteSale: (params: {
+    items: CartItem[];
+    globalDiscountPercent: number;
+    paymentMethod: PaymentMethod;
+    amountPaid: number;
+    customerName: string;
+    notes: string;
+  }) => Promise<void>;
+}
+
+const DISCOUNT_PRESETS = [0, 5, 10, 15, 20];
+
+export function PosScreen({
+  products,
+  settings,
+  isTablet,
+  onCompleteSale,
+}: PosScreenProps) {
+  const [search, setSearch] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState('Todos');
+  const [cart, setCart] = useState<CartItem[]>([]);
+  const [globalDiscount, setGlobalDiscount] = useState(0);
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
+  const [cashReceivedText, setCashReceivedText] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [notes, setNotes] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [mobilePane, setMobilePane] = useState<'catalog' | 'cart'>('catalog');
+  const [feedbackMsg, setFeedbackMsg] = useState<string | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const c = settings.currencySymbol;
+
+  const showFeedback = (msg: string) => {
+    setFeedbackMsg(msg);
+    if (feedbackTimerRef.current) clearTimeout(feedbackTimerRef.current);
+    feedbackTimerRef.current = setTimeout(() => setFeedbackMsg(null), 2400);
+  };
+
+  const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
+
+  const categories = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of activeProducts) set.add(p.category);
+    return ['Todos', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
+  }, [activeProducts]);
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return activeProducts.filter((p) => {
+      if (selectedCategory !== 'Todos' && p.category !== selectedCategory) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.barcode.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+      );
+    });
+  }, [activeProducts, selectedCategory, search]);
+
+  const totals = useMemo(
+    () =>
+      calculateCartTotals(
+        cart,
+        globalDiscount,
+        settings.taxRatePercent,
+        settings.taxIncluded
+      ),
+    [cart, globalDiscount, settings.taxRatePercent, settings.taxIncluded]
+  );
+
+  const parsedCash = parseFloat(cashReceivedText.replace(',', '.')) || 0;
+  const changeInfo = useMemo(
+    () =>
+      paymentMethod === 'cash'
+        ? calculateChange(totals.total, parsedCash)
+        : { change: 0, isSufficient: totals.total > 0, missing: 0 },
+    [paymentMethod, totals.total, parsedCash]
+  );
+
+  const totalUnitsInCart = useMemo(
+    () => cart.reduce((acc, item) => acc + item.quantity, 0),
+    [cart]
+  );
+
+  const addProductToCart = (product: Product) => {
+    if (product.stock <= 0) {
+      Alert.alert('Sin existencias', `"${product.name}" tiene stock 0.`);
+      return;
+    }
+
+    setCart((prev) => {
+      const existing = prev.find((i) => i.productId === product.id);
+      if (existing) {
+        if (existing.quantity + 1 > product.stock) {
+          Alert.alert(
+            'Stock máximo alcanzado',
+            `Solo hay ${product.stock} ${product.unit} disponibles de "${product.name}".`
+          );
+          return prev;
+        }
+        return prev.map((i) =>
+          i.productId === product.id
+            ? { ...i, quantity: i.quantity + 1, availableStock: product.stock }
+            : i
+        );
+      }
+
+      return [
+        ...prev,
+        {
+          productId: product.id,
+          barcode: product.barcode,
+          name: product.name,
+          unit: product.unit,
+          unitPrice: product.salePrice,
+          costPrice: product.costPrice,
+          quantity: 1,
+          discountPercent: 0,
+          availableStock: product.stock,
+        },
+      ];
+    });
+    showFeedback(`+1 ${product.name}`);
+  };
+
+  const handleBarcodeLookup = (rawCode: string) => {
+    const code = rawCode.trim();
+    if (!code) return;
+    const match = activeProducts.find((p) => p.barcode === code);
+    if (match) {
+      addProductToCart(match);
+      setSearch('');
+      setScannerOpen(false);
+    } else {
+      Alert.alert(
+        'Código no encontrado',
+        `No hay ningún producto activo con el código "${code}". Puedes darlo de alta en Inventario.`
+      );
+    }
+  };
+
+  const updateCartQuantity = (productId: string, delta: number) => {
+    setCart((prev) =>
+      prev
+        .map((item) => {
+          if (item.productId !== productId) return item;
+          const nextQty = item.quantity + delta;
+          if (nextQty <= 0) return null;
+          if (nextQty > item.availableStock) {
+            Alert.alert(
+              'Stock insuficiente',
+              `Disponible máximo: ${item.availableStock} ${item.unit}.`
+            );
+            return item;
+          }
+          return { ...item, quantity: nextQty };
+        })
+        .filter((x): x is CartItem => x !== null)
+    );
+  };
+
+  const cycleLineDiscount = (productId: string) => {
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.productId !== productId) return item;
+        const idx = DISCOUNT_PRESETS.indexOf(item.discountPercent);
+        const nextDiscount = DISCOUNT_PRESETS[(idx + 1) % DISCOUNT_PRESETS.length];
+        return { ...item, discountPercent: nextDiscount };
+      })
+    );
+  };
+
+  const handleClearCart = () => {
+    if (cart.length === 0) return;
+    setCart([]);
+    setGlobalDiscount(0);
+    setCashReceivedText('');
+    setCustomerName('');
+    setNotes('');
+  };
+
+  const handleCheckout = async () => {
+    if (cart.length === 0) {
+      Alert.alert('Carrito vacío', 'Agrega productos antes de cobrar.');
+      return;
+    }
+    if (paymentMethod === 'cash' && !changeInfo.isSufficient) {
+      Alert.alert(
+        'Efectivo insuficiente',
+        `Faltan ${formatCurrency(changeInfo.missing, c)} para cubrir el total.`
+      );
+      return;
+    }
+
+    try {
+      setProcessing(true);
+      await onCompleteSale({
+        items: cart,
+        globalDiscountPercent: globalDiscount,
+        paymentMethod,
+        amountPaid: paymentMethod === 'cash' ? parsedCash : totals.total,
+        customerName,
+        notes,
+      });
+      setCart([]);
+      setGlobalDiscount(0);
+      setCashReceivedText('');
+      setCustomerName('');
+      setNotes('');
+      setMobilePane('catalog');
+    } catch (err) {
+      Alert.alert(
+        'Error al cobrar',
+        err instanceof Error ? err.message : 'No se pudo registrar la venta.'
+      );
+    } finally {
+      setProcessing(false);
+    }
+  };
+
+  const numColumns = isTablet ? 3 : 2;
+
+  const catalogPane = (
+    <View style={styles.catalogPane}>
+      <View style={styles.searchRow}>
+        <View style={styles.searchBox}>
+          <Ionicons name="search-outline" size={20} color={COLORS.textMuted} />
+          <TextInput
+            style={styles.searchInput}
+            placeholder="Buscar producto o escanear código (USB/BT)..."
+            placeholderTextColor={COLORS.textMuted}
+            value={search}
+            onChangeText={setSearch}
+            onSubmitEditing={() => {
+              const exact = activeProducts.find((p) => p.barcode === search.trim());
+              if (exact) {
+                addProductToCart(exact);
+                setSearch('');
+              }
+            }}
+            returnKeyType="search"
+          />
+          {search.length > 0 ? (
+            <Pressable onPress={() => setSearch('')}>
+              <Ionicons name="close-circle" size={20} color={COLORS.textMuted} />
+            </Pressable>
+          ) : null}
+        </View>
+
+        <Pressable onPress={() => setScannerOpen(true)} style={styles.cameraScanBtn}>
+          <Ionicons name="barcode-outline" size={22} color={COLORS.white} />
+          <Text style={styles.cameraScanText}>Cámara</Text>
+        </Pressable>
+      </View>
+
+      {feedbackMsg ? (
+        <View style={styles.feedbackToast}>
+          <Ionicons name="checkmark-circle" size={18} color={COLORS.success} />
+          <Text style={styles.feedbackText}>{feedbackMsg}</Text>
+        </View>
+      ) : null}
+
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.categoryScroll}
+        contentContainerStyle={styles.categoryRow}
+      >
+        {categories.map((cat) => {
+          const selected = selectedCategory === cat;
+          return (
+            <Pressable
+              key={cat}
+              onPress={() => setSelectedCategory(cat)}
+              style={[styles.catChip, selected && styles.catChipActive]}
+            >
+              <Text style={[styles.catChipText, selected && styles.catChipTextActive]}>
+                {cat}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </ScrollView>
+
+      <FlatList
+        key={`grid-${numColumns}`}
+        data={filteredProducts}
+        keyExtractor={(item) => item.id}
+        numColumns={numColumns}
+        columnWrapperStyle={styles.gridRow}
+        contentContainerStyle={styles.gridContent}
+        ListEmptyComponent={
+          <View style={styles.emptyBox}>
+            <Ionicons name="cube-outline" size={44} color={COLORS.textMuted} />
+            <Text style={styles.emptyText}>No hay productos que coincidan</Text>
+          </View>
+        }
+        renderItem={({ item }) => {
+          const outOfStock = item.stock <= 0;
+          const low = isLowStock(item);
+          return (
+            <Pressable
+              onPress={() => addProductToCart(item)}
+              style={({ pressed }) => [
+                styles.productCard,
+                outOfStock && styles.productCardDisabled,
+                pressed && styles.productCardPressed,
+              ]}
+            >
+              <View style={styles.productTopRow}>
+                <Text style={styles.productCat} numberOfLines={1}>
+                  {item.category}
+                </Text>
+                <View
+                  style={[
+                    styles.stockBadge,
+                    outOfStock
+                      ? styles.stockBadgeDanger
+                      : low
+                      ? styles.stockBadgeWarn
+                      : styles.stockBadgeOk,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.stockBadgeText,
+                      outOfStock
+                        ? { color: COLORS.danger }
+                        : low
+                        ? { color: COLORS.warning }
+                        : { color: COLORS.success },
+                    ]}
+                  >
+                    {item.stock} {item.unit}
+                  </Text>
+                </View>
+              </View>
+
+              <Text style={styles.productName} numberOfLines={2}>
+                {item.name}
+              </Text>
+
+              <View style={styles.productBottomRow}>
+                <Text style={styles.productPrice}>{formatCurrency(item.salePrice, c)}</Text>
+                {item.barcode ? (
+                  <Text style={styles.productBarcode} numberOfLines={1}>
+                    {item.barcode.slice(-6)}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+    </View>
+  );
+
+  const cartPane = (
+    <View style={styles.cartPane}>
+      <View style={styles.cartHeader}>
+        <View style={styles.cartTitleRow}>
+          <Ionicons name="cart-outline" size={22} color={COLORS.primary} />
+          <Text style={styles.cartTitle}>Ticket actual ({totalUnitsInCart})</Text>
+        </View>
+        {cart.length > 0 ? (
+          <Pressable onPress={handleClearCart} style={styles.clearBtn}>
+            <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+            <Text style={styles.clearBtnText}>Vaciar</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      <ScrollView style={styles.cartList} contentContainerStyle={{ gap: 8, paddingBottom: 8 }}>
+        {cart.length === 0 ? (
+          <View style={styles.cartEmpty}>
+            <Ionicons name="basket-outline" size={44} color={COLORS.textMuted} />
+            <Text style={styles.emptyText}>Toca productos o escanea para agregar al cobro</Text>
+          </View>
+        ) : (
+          cart.map((item) => {
+            const line = calculateLineSubtotal(item);
+            return (
+              <View key={item.productId} style={styles.cartItem}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.cartItemName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <View style={styles.cartItemSubRow}>
+                    <Text style={styles.cartItemPrice}>
+                      {formatCurrency(item.unitPrice, c)} c/u
+                    </Text>
+                    <Pressable
+                      onPress={() => cycleLineDiscount(item.productId)}
+                      style={[
+                        styles.lineDiscBadge,
+                        item.discountPercent > 0 && styles.lineDiscBadgeActive,
+                      ]}
+                    >
+                      <Text
+                        style={[
+                          styles.lineDiscText,
+                          item.discountPercent > 0 && { color: COLORS.primaryDark },
+                        ]}
+                      >
+                        {item.discountPercent > 0 ? `-${item.discountPercent}%` : '% desc'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                </View>
+
+                <View style={styles.qtyStepper}>
+                  <Pressable
+                    onPress={() => updateCartQuantity(item.productId, -1)}
+                    style={styles.qtyBtn}
+                  >
+                    <Ionicons name="remove" size={18} color={COLORS.text} />
+                  </Pressable>
+                  <Text style={styles.qtyText}>{item.quantity}</Text>
+                  <Pressable
+                    onPress={() => updateCartQuantity(item.productId, 1)}
+                    style={styles.qtyBtn}
+                  >
+                    <Ionicons name="add" size={18} color={COLORS.text} />
+                  </Pressable>
+                </View>
+
+                <Text style={styles.cartLineTotal}>{formatCurrency(line.net, c)}</Text>
+              </View>
+            );
+          })
+        )}
+      </ScrollView>
+
+      <View style={styles.checkoutBox}>
+        <View style={styles.discountRow}>
+          <Text style={styles.smallLabel}>Desc. global:</Text>
+          <View style={styles.discPills}>
+            {DISCOUNT_PRESETS.map((pct) => (
+              <Pressable
+                key={pct}
+                onPress={() => setGlobalDiscount(pct)}
+                style={[styles.discPill, globalDiscount === pct && styles.discPillActive]}
+              >
+                <Text
+                  style={[
+                    styles.discPillText,
+                    globalDiscount === pct && styles.discPillTextActive,
+                  ]}
+                >
+                  {pct === 0 ? '0%' : `-${pct}%`}
+                </Text>
+              </Pressable>
+            ))}
+          </View>
+        </View>
+
+        <View style={styles.summaryRows}>
+          <View style={styles.summaryRow}>
+            <Text style={styles.summaryLabel}>Subtotal</Text>
+            <Text style={styles.summaryValue}>{formatCurrency(totals.netSubtotal, c)}</Text>
+          </View>
+          {totals.discountTotal > 0 ? (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>Descuento</Text>
+              <Text style={[styles.summaryValue, { color: COLORS.success }]}>
+                -{formatCurrency(totals.discountTotal, c)}
+              </Text>
+            </View>
+          ) : null}
+          {settings.taxRatePercent > 0 ? (
+            <View style={styles.summaryRow}>
+              <Text style={styles.summaryLabel}>
+                Impuesto ({settings.taxRatePercent}%{settings.taxIncluded ? ' incl.' : ''})
+              </Text>
+              <Text style={styles.summaryValue}>{formatCurrency(totals.taxAmount, c)}</Text>
+            </View>
+          ) : null}
+          <View style={styles.totalRow}>
+            <Text style={styles.totalLabel}>TOTAL</Text>
+            <Text style={styles.totalValue}>{formatCurrency(totals.total, c)}</Text>
+          </View>
+        </View>
+
+        <View style={styles.paymentMethods}>
+          {(
+            [
+              { id: 'cash', label: 'Efectivo', icon: 'cash-outline' },
+              { id: 'card', label: 'Tarjeta', icon: 'card-outline' },
+              { id: 'transfer', label: 'Transf.', icon: 'phone-portrait-outline' },
+            ] as const
+          ).map((m) => {
+            const active = paymentMethod === m.id;
+            return (
+              <Pressable
+                key={m.id}
+                onPress={() => setPaymentMethod(m.id)}
+                style={[styles.payChip, active && styles.payChipActive]}
+              >
+                <Ionicons
+                  name={m.icon}
+                  size={17}
+                  color={active ? COLORS.white : COLORS.text}
+                />
+                <Text style={[styles.payChipText, active && styles.payChipTextActive]}>
+                  {m.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {paymentMethod === 'cash' ? (
+          <View style={styles.cashBox}>
+            <View style={styles.cashInputRow}>
+              <TextInput
+                style={styles.cashInput}
+                value={cashReceivedText}
+                onChangeText={setCashReceivedText}
+                keyboardType="decimal-pad"
+                placeholder={`Recibido (${c})`}
+                placeholderTextColor={COLORS.textMuted}
+              />
+              <View style={styles.changeDisplay}>
+                <Text style={styles.changeLabel}>
+                  {changeInfo.isSufficient ? 'Cambio' : 'Falta'}
+                </Text>
+                <Text
+                  style={[
+                    styles.changeValue,
+                    !changeInfo.isSufficient && totals.total > 0
+                      ? { color: COLORS.danger }
+                      : { color: COLORS.success },
+                  ]}
+                >
+                  {formatCurrency(
+                    changeInfo.isSufficient ? changeInfo.change : changeInfo.missing,
+                    c
+                  )}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.quickCashRow}>
+              <Pressable
+                onPress={() => setCashReceivedText(totals.total.toFixed(2))}
+                style={styles.quickCashBtn}
+              >
+                <Text style={styles.quickCashText}>Exacto</Text>
+              </Pressable>
+              {[20, 50, 100, 200, 500].map((bill) => (
+                <Pressable
+                  key={bill}
+                  onPress={() => setCashReceivedText(String(bill))}
+                  style={styles.quickCashBtn}
+                >
+                  <Text style={styles.quickCashText}>
+                    {c}
+                    {bill}
+                  </Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        ) : null}
+
+        <TextInput
+          style={styles.customerInput}
+          value={customerName}
+          onChangeText={setCustomerName}
+          placeholder="Cliente o nota (opcional)"
+          placeholderTextColor={COLORS.textMuted}
+        />
+
+        <Pressable
+          onPress={() => void handleCheckout()}
+          disabled={processing || cart.length === 0}
+          style={[
+            styles.chargeBtn,
+            (processing || cart.length === 0) && styles.chargeBtnDisabled,
+          ]}
+        >
+          <Ionicons name="checkmark-circle-outline" size={24} color={COLORS.white} />
+          <Text style={styles.chargeBtnText}>
+            {processing
+              ? 'Registrando...'
+              : `Cobrar ${formatCurrency(totals.total, c)}`}
+          </Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={styles.root}>
+      {!isTablet ? (
+        <View style={styles.mobileSwitchBar}>
+          <Pressable
+            onPress={() => setMobilePane('catalog')}
+            style={[
+              styles.mobileSwitchBtn,
+              mobilePane === 'catalog' && styles.mobileSwitchBtnActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.mobileSwitchText,
+                mobilePane === 'catalog' && styles.mobileSwitchTextActive,
+              ]}
+            >
+              Catálogo
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setMobilePane('cart')}
+            style={[
+              styles.mobileSwitchBtn,
+              mobilePane === 'cart' && styles.mobileSwitchBtnActive,
+            ]}
+          >
+            <Text
+              style={[
+                styles.mobileSwitchText,
+                mobilePane === 'cart' && styles.mobileSwitchTextActive,
+              ]}
+            >
+              Carrito ({totalUnitsInCart}) · {formatCurrency(totals.total, c)}
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      <View style={styles.body}>
+        {isTablet ? (
+          <>
+            {catalogPane}
+            {cartPane}
+          </>
+        ) : mobilePane === 'catalog' ? (
+          catalogPane
+        ) : (
+          cartPane
+        )}
+      </View>
+
+      <BarcodeScannerModal
+        visible={scannerOpen}
+        title="Escanear producto para venta"
+        onClose={() => setScannerOpen(false)}
+        onScanned={handleBarcodeLookup}
+      />
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: COLORS.bg,
+  },
+  body: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 14,
+    padding: 14,
+  },
+  mobileSwitchBar: {
+    flexDirection: 'row',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  mobileSwitchBtn: {
+    flex: 1,
+    paddingVertical: 10,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+  },
+  mobileSwitchBtnActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  mobileSwitchText: {
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  mobileSwitchTextActive: {
+    color: COLORS.white,
+  },
+  catalogPane: {
+    flex: 1.45,
+    gap: 10,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.md,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    paddingHorizontal: 14,
+    height: 48,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 15,
+    color: COLORS.text,
+  },
+  cameraScanBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.sidebar,
+    paddingHorizontal: 16,
+    height: 48,
+    borderRadius: RADII.md,
+  },
+  cameraScanText: {
+    color: COLORS.white,
+    fontWeight: '700',
+    fontSize: 14,
+  },
+  feedbackToast: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.successLight,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: RADII.sm,
+  },
+  feedbackText: {
+    color: COLORS.success,
+    fontWeight: '700',
+    fontSize: 13,
+  },
+  categoryScroll: {
+    maxHeight: 42,
+  },
+  categoryRow: {
+    gap: 8,
+    alignItems: 'center',
+  },
+  catChip: {
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 999,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  catChipActive: {
+    backgroundColor: COLORS.primary,
+    borderColor: COLORS.primary,
+  },
+  catChipText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  catChipTextActive: {
+    color: COLORS.white,
+  },
+  gridContent: {
+    gap: 10,
+    paddingBottom: 16,
+  },
+  gridRow: {
+    gap: 10,
+  },
+  productCard: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.lg,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 12,
+    minHeight: 118,
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  productCardDisabled: {
+    opacity: 0.55,
+    backgroundColor: '#F8FAFC',
+  },
+  productCardPressed: {
+    transform: [{ scale: 0.98 }],
+    borderColor: COLORS.primary,
+  },
+  productTopRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 6,
+  },
+  productCat: {
+    flex: 1,
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+    textTransform: 'uppercase',
+  },
+  stockBadge: {
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 999,
+  },
+  stockBadgeOk: {
+    backgroundColor: COLORS.successLight,
+  },
+  stockBadgeWarn: {
+    backgroundColor: COLORS.warningLight,
+  },
+  stockBadgeDanger: {
+    backgroundColor: COLORS.dangerLight,
+  },
+  stockBadgeText: {
+    fontSize: 11,
+    fontWeight: '800',
+  },
+  productName: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  productBottomRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-end',
+  },
+  productPrice: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: COLORS.primary,
+  },
+  productBarcode: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+  },
+  emptyBox: {
+    padding: 40,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyText: {
+    color: COLORS.textMuted,
+    textAlign: 'center',
+    fontSize: 14,
+  },
+  cartPane: {
+    flex: 1,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.xl,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    padding: 14,
+    gap: 10,
+  },
+  cartHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  cartTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  cartTitle: {
+    fontSize: 17,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: COLORS.dangerLight,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADII.sm,
+  },
+  clearBtnText: {
+    color: COLORS.danger,
+    fontWeight: '700',
+    fontSize: 12,
+  },
+  cartList: {
+    flex: 1,
+  },
+  cartEmpty: {
+    paddingVertical: 36,
+    alignItems: 'center',
+    gap: 8,
+  },
+  cartItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: COLORS.bg,
+    padding: 10,
+    borderRadius: RADII.md,
+  },
+  cartItemName: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  cartItemSubRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 2,
+  },
+  cartItemPrice: {
+    fontSize: 12,
+    color: COLORS.textMuted,
+  },
+  lineDiscBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  lineDiscBadgeActive: {
+    backgroundColor: COLORS.primaryLight,
+    borderColor: COLORS.primary,
+  },
+  lineDiscText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  qtyStepper: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  qtyBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  qtyText: {
+    minWidth: 22,
+    textAlign: 'center',
+    fontWeight: '800',
+    fontSize: 14,
+    color: COLORS.text,
+  },
+  cartLineTotal: {
+    minWidth: 68,
+    textAlign: 'right',
+    fontWeight: '800',
+    fontSize: 14,
+    color: COLORS.text,
+  },
+  checkoutBox: {
+    borderTopWidth: 1,
+    borderTopColor: COLORS.border,
+    paddingTop: 10,
+    gap: 8,
+  },
+  discountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  smallLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  discPills: {
+    flexDirection: 'row',
+    gap: 5,
+  },
+  discPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  discPillActive: {
+    backgroundColor: COLORS.primary,
+  },
+  discPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.textMuted,
+  },
+  discPillTextActive: {
+    color: COLORS.white,
+  },
+  summaryRows: {
+    gap: 3,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+  },
+  summaryLabel: {
+    fontSize: 13,
+    color: COLORS.textMuted,
+  },
+  summaryValue: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  totalRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: 2,
+  },
+  totalLabel: {
+    fontSize: 18,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  totalValue: {
+    fontSize: 24,
+    fontWeight: '900',
+    color: COLORS.primary,
+  },
+  paymentMethods: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  payChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    borderRadius: RADII.md,
+    backgroundColor: COLORS.surfaceAlt,
+  },
+  payChipActive: {
+    backgroundColor: COLORS.sidebar,
+  },
+  payChipText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  payChipTextActive: {
+    color: COLORS.white,
+  },
+  cashBox: {
+    gap: 6,
+  },
+  cashInputRow: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  cashInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+    backgroundColor: COLORS.bg,
+  },
+  changeDisplay: {
+    minWidth: 105,
+    backgroundColor: COLORS.bg,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: RADII.md,
+    alignItems: 'flex-end',
+  },
+  changeLabel: {
+    fontSize: 11,
+    color: COLORS.textMuted,
+    fontWeight: '700',
+  },
+  changeValue: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  quickCashRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  quickCashBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+    backgroundColor: COLORS.surfaceAlt,
+    borderWidth: 1,
+    borderColor: COLORS.border,
+  },
+  quickCashText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  customerInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: RADII.md,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: COLORS.text,
+    backgroundColor: COLORS.bg,
+  },
+  chargeBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: COLORS.success,
+    paddingVertical: 14,
+    borderRadius: RADII.lg,
+  },
+  chargeBtnDisabled: {
+    backgroundColor: '#94A3B8',
+  },
+  chargeBtnText: {
+    color: COLORS.white,
+    fontSize: 17,
+    fontWeight: '800',
+  },
+});
