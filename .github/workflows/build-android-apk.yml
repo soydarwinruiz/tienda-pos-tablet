@@ -44,6 +44,14 @@ jobs:
       - name: Configurar caché de Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Asignar número de compilación Android
+        run: |
+          node -e "
+            const app = require('./app.json');
+            app.expo.android.versionCode = Number(process.env.GITHUB_RUN_NUMBER) + 1;
+            require('fs').writeFileSync('app.json', JSON.stringify(app, null, 2));
+          "
+
       - name: Generar proyecto nativo Android (Expo Prebuild)
         env:
           EXPO_NO_TELEMETRY: '1'
@@ -63,3 +71,21 @@ jobs:
           name: TiendaPOS-Tablet-APK
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publicar solo el APK en el repositorio de actualizaciones
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ secrets.APK_RELEASE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning::Falta APK_RELEASE_TOKEN. Solo se guardó el artefacto privado."
+            exit 0
+          fi
+          repo=soydarwinruiz/tiendapos-actualizaciones
+          code=$(node -p "require('./app.json').expo.android.versionCode")
+          version=$(node -p "require('./app.json').expo.version")
+          apk="TiendaPOS-$code.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
+          gh release create "android-$code" "$apk" --repo "$repo" \
+            --title "TiendaPOS $version · Android $code" \
+            --notes "Descarga el APK y confirma la actualización en Android. No desinstales la versión anterior."
