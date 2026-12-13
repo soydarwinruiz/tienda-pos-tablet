@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
   Alert,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -10,6 +11,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import { UpdateCard } from '../components/UpdateCard';
 import { COLORS, RADII } from '../theme';
 import { BackupPayload, CashMovement, Product, Sale, StoreSettings } from '../types/pos';
 import { exportTextFile, pickJsonBackupFile } from '../utils/deviceExport';
@@ -117,6 +119,8 @@ export function SettingsScreen({
       <Text style={styles.subtitle}>
         Configura los datos del ticket, moneda, impuestos y respaldos locales
       </Text>
+
+      {Platform.OS === 'android' && <UpdateCard />}
 
       <View style={styles.grid}>
         <View style={styles.card}>

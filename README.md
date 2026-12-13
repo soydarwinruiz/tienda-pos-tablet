@@ -61,3 +61,16 @@ El proyecto ya incluye el workflow [`.github/workflows/build-android-apk.yml`](.
 pnpm run typecheck
 pnpm test
 ```
+
+## Actualizaciones Android
+
+Instala una vez el APK que incluye **Ajustes → Buscar actualizaciones**. Para las siguientes versiones, pulsa ese botón y luego **Descargar e instalar**. Android puede pedir permiso para instalar desde TiendaPOS. Confirma la actualización sin desinstalar la aplicación. Exporta un respaldo antes de actualizar. Si Android rechaza la firma, conserva la instalación y revisa la clave de firma.
+
+La consulta es manual y requiere internet. La app valida el origen, número de compilación, tamaño y SHA-256 del APK publicado en GitHub Releases. Las ventas y el inventario siguen funcionando sin conexión.
+
+### Configuración de publicación
+
+1. Inicializa el repositorio público `soydarwinruiz/tiendapos-actualizaciones` con un README. Mantén privado el código fuente.
+2. Guarda en los secretos de Actions del repositorio privado `APK_RELEASE_TOKEN`, un token de acceso específico para el repositorio público con permiso de lectura y escritura de contenidos. Nunca lo incluyas en la app.
+3. Ejecuta **Compilar APK Android** desde main. Cada ejecución nueva usa el número de ejecución más uno como versionCode. Mantén el mismo flujo y la misma clave de firma. La plantilla de Expo usa una clave de depuración por defecto, que no es adecuada como firma de producción. Migrar a una clave privada requiere planificar la migración de datos de instalaciones anteriores.
+4. Verifica que la publicación `android-N` contenga `TiendaPOS-N.apk`. Sin el secreto solo se genera el artefacto privado. Para probar el actualizador, instala una compilación y publica otra con número mayor.
