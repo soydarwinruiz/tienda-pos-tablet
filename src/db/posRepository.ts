@@ -1,3 +1,4 @@
+import { CategoryChange, categoryList, changeCategories } from '../utils/categories';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SQLite from 'expo-sqlite';
 import { Platform } from 'react-native';
@@ -848,4 +849,26 @@ export async function clearAllData(): Promise<StoreSnapshot> {
     cashMovements: [],
   };
   return restoreBackup(payload);
+}
+
+export async function editCategories(change: CategoryChange) {
+  const { settings, products, sales, cashMovements } = await loadStoreSnapshot();
+  const from = change.type === 'add' ? undefined : change.from;
+  const used = products.some(p => p.category === from);
+  const result = changeCategories(categoryList(settings.categories, products), change, used);
+  if (from && used) {
+    const now = new Date().toISOString();
+    if (Platform.OS === 'web') {
+      await writeWebSnapshot({
+        products: products.map(p => p.category === from
+          ? { ...p, category: result.destination, updatedAt: now } : p),
+        sales, cashMovements,
+      });
+    } else {
+      const db = await getDb();
+      await db.runAsync('UPDATE products SET category = ?, updated_at = ? WHERE category = ?',
+        result.destination, now, from);
+    }
+  }
+  await saveSettings({ ...settings, categories: result.names });
 }

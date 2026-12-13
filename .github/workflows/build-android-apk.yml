@@ -72,20 +72,23 @@ jobs:
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
-      - name: Publicar solo el APK en el repositorio de actualizaciones
-        if: github.ref == 'refs/heads/main'
+  publish:
+    needs: build-apk
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: TiendaPOS-Tablet-APK
+      - name: Publicar APK en GitHub Releases
         env:
-          GH_TOKEN: ${{ secrets.APK_RELEASE_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -z "$GH_TOKEN" ]; then
-            echo "::warning::Falta APK_RELEASE_TOKEN. Solo se guardó el artefacto privado."
-            exit 0
-          fi
-          repo=soydarwinruiz/tiendapos-actualizaciones
-          code=$(node -p "require('./app.json').expo.android.versionCode")
-          version=$(node -p "require('./app.json').expo.version")
+          code=$((GITHUB_RUN_NUMBER + 1))
           apk="TiendaPOS-$code.apk"
-          cp android/app/build/outputs/apk/release/app-release.apk "$apk"
-          gh release create "android-$code" "$apk" --repo "$repo" \
-            --title "TiendaPOS $version · Android $code" \
+          mv app-release.apk "$apk"
+          gh release create "android-$code" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "TiendaPOS · Android $code" \
             --notes "Descarga el APK y confirma la actualización en Android. No desinstales la versión anterior."

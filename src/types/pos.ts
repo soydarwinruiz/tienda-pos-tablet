@@ -77,6 +77,7 @@ export interface CashMovement {
 }
 
 export interface StoreSettings {
+  categories?: string[];
   storeName: string;
   storeAddress: string;
   storePhone: string;

@@ -1,4 +1,4 @@
-const repository = 'soydarwinruiz/tiendapos-actualizaciones';
+const repository = 'soydarwinruiz/tienda-pos-tablet';
 export const latestRelease = `https://api.github.com/repos/${repository}/releases/latest`;
 
 export interface AndroidUpdate {

@@ -4,7 +4,7 @@ import { parseRelease, verifyApk } from '../androidUpdates';
 const sha256 = 'a'.repeat(64);
 const asset = {
   name: 'TiendaPOS-12.apk',
-  browser_download_url: 'https://github.com/soydarwinruiz/tiendapos-actualizaciones/releases/download/android-12/TiendaPOS-12.apk',
+  browser_download_url: 'https://github.com/soydarwinruiz/tienda-pos-tablet/releases/download/android-12/TiendaPOS-12.apk',
   size: 100,
   digest: 'sha256:' + sha256,
   state: 'uploaded',

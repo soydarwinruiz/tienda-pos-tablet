@@ -85,3 +85,10 @@ describe('exportFormats', () => {
     expect(() => parseBackupPayload('{"products":[]}')).toThrow();
   });
 });
+
+it('mantiene las categorías personalizadas sin productos al importar el respaldo', () => {
+  for (const categories of [[], ['Calzado', 'Ropa']]) {
+    const payload = buildBackupPayload([], [], [], { ...DEFAULT_SETTINGS, categories });
+    expect(parseBackupPayload(JSON.stringify(payload)).settings.categories).toEqual(categories);
+  }
+});

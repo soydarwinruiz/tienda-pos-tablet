@@ -18,6 +18,7 @@ import {
   adjustProductStock,
   clearAllData,
   deleteProduct,
+  editCategories,
   loadStoreSnapshot,
   recordSale,
   resetWithDemoCatalog,
@@ -257,7 +258,11 @@ export default function App() {
               />
             ) : (
               <SettingsScreen
-                key={JSON.stringify(settings)}
+                key={JSON.stringify({ ...settings, categories: undefined })}
+                onCategoryChange={async change => {
+                  await editCategories(change);
+                  await refreshStore();
+                }}
                 settings={settings}
                 products={products}
                 sales={sales}

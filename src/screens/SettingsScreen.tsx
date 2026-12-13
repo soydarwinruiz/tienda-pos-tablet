@@ -1,3 +1,5 @@
+import { CategoryManager } from '../components/CategoryManager';
+import { CategoryChange } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
@@ -18,6 +20,7 @@ import { exportTextFile, pickJsonBackupFile } from '../utils/deviceExport';
 import { buildBackupPayload, parseBackupPayload } from '../utils/exportFormats';
 
 interface SettingsScreenProps {
+  onCategoryChange: (change: CategoryChange) => Promise<void>;
   settings: StoreSettings;
   products: Product[];
   sales: Sale[];
@@ -31,6 +34,7 @@ interface SettingsScreenProps {
 const CURRENCIES = ['$', 'S/', 'Q', '€', 'Bs.', '₡'];
 
 export function SettingsScreen({
+  onCategoryChange,
   settings,
   products,
   sales,
@@ -114,13 +118,14 @@ export function SettingsScreen({
   };
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+    <ScrollView keyboardShouldPersistTaps="handled" style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.title}>Ajustes y Respaldo</Text>
       <Text style={styles.subtitle}>
         Configura los datos del ticket, moneda, impuestos y respaldos locales
       </Text>
 
       {Platform.OS === 'android' && <UpdateCard />}
+      <CategoryManager products={products} saved={settings.categories} onChange={onCategoryChange} />
 
       <View style={styles.grid}>
         <View style={styles.card}>

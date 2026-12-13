@@ -68,9 +68,8 @@ Instala una vez el APK que incluye **Ajustes → Buscar actualizaciones**. Para 
 
 La consulta es manual y requiere internet. La app valida el origen, número de compilación, tamaño y SHA-256 del APK publicado en GitHub Releases. Las ventas y el inventario siguen funcionando sin conexión.
 
-### Configuración de publicación
+Cada compilación de main publica el APK en GitHub Releases mediante el token temporal de Actions. La app consulta la publicación estable más reciente del repositorio público. Mantén el flujo de compilación y la clave de firma. La plantilla de Expo utiliza una clave de depuración por defecto, inadecuada para producción. Planifica la migración de datos antes de cambiarla.
 
-1. Inicializa el repositorio público `soydarwinruiz/tiendapos-actualizaciones` con un README. Mantén privado el código fuente.
-2. Guarda en los secretos de Actions del repositorio privado `APK_RELEASE_TOKEN`, un token de acceso específico para el repositorio público con permiso de lectura y escritura de contenidos. Nunca lo incluyas en la app.
-3. Ejecuta **Compilar APK Android** desde main. Cada ejecución nueva usa el número de ejecución más uno como versionCode. Mantén el mismo flujo y la misma clave de firma. La plantilla de Expo usa una clave de depuración por defecto, que no es adecuada como firma de producción. Migrar a una clave privada requiere planificar la migración de datos de instalaciones anteriores.
-4. Verifica que la publicación `android-N` contenga `TiendaPOS-N.apk`. Sin el secreto solo se genera el artefacto privado. Para probar el actualizador, instala una compilación y publica otra con número mayor.
+## Categorías
+
+En Ajustes puedes añadir, renombrar o eliminar categorías. Si tienen productos, selecciona otra categoría antes de eliminarlas. Los respaldos JSON incluyen la lista personalizada, incluso las categorías vacías.

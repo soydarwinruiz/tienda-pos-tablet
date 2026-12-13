@@ -1,3 +1,4 @@
+import { categoryList } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
 import {
@@ -40,7 +41,7 @@ export function InventoryScreen({
 }: InventoryScreenProps) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
-  const [categoryFilter, setCategoryFilter] = useState('Todas');
+  const [requestedCategory, setCategoryFilter] = useState('Todas');
   const [formVisible, setFormVisible] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
@@ -81,6 +82,8 @@ export function InventoryScreen({
     for (const p of products) set.add(p.category);
     return ['Todas', ...Array.from(set).sort((a, b) => a.localeCompare(b))];
   }, [products]);
+
+  const categoryFilter = categories.includes(requestedCategory) ? requestedCategory : 'Todas';
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -397,7 +400,7 @@ export function InventoryScreen({
         visible={formVisible}
         initialProduct={editingProduct}
         currencySymbol={c}
-        categories={categories.filter((cat) => cat !== 'Todas')}
+        categories={categoryList(settings.categories, products)}
         onClose={() => setFormVisible(false)}
         onSave={onSaveProduct}
       />

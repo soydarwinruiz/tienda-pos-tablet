@@ -1,3 +1,4 @@
+import { categoryName } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useState } from 'react';
 import {
@@ -50,7 +51,7 @@ function ProductFormModalContent({
 
   const [name, setName] = useState(initialProduct?.name ?? '');
   const [barcode, setBarcode] = useState(initialProduct?.barcode ?? '');
-  const [category, setCategory] = useState(initialProduct?.category ?? 'Abarrotes');
+  const [category, setCategory] = useState(initialProduct?.category ?? categories[0] ?? '');
   const [unit, setUnit] = useState(initialProduct?.unit ?? 'pza');
   const [costPrice, setCostPrice] = useState(String(initialProduct?.costPrice ?? ''));
   const [salePrice, setSalePrice] = useState(String(initialProduct?.salePrice ?? ''));
@@ -64,10 +65,6 @@ function ProductFormModalContent({
   const parsedSale = parseFloat(salePrice.replace(',', '.')) || 0;
   const marginPct =
     parsedCost > 0 ? (((parsedSale - parsedCost) / parsedCost) * 100).toFixed(1) : null;
-
-  const suggestedCategories = Array.from(
-    new Set(['Abarrotes', 'Bebidas', 'Lácteos', 'Snacks', 'Limpieza', 'Panadería', ...categories])
-  );
 
   const handleSubmit = async () => {
     if (!name.trim()) {
@@ -85,7 +82,7 @@ function ProductFormModalContent({
         id: initialProduct?.id,
         name: name.trim(),
         barcode: barcode.trim(),
-        category: category.trim() || 'General',
+        category: categoryName(category, categories),
         unit: unit.trim() || 'pza',
         costPrice: Math.max(0, parsedCost),
         salePrice: Math.max(0, parsedSale),
@@ -154,7 +151,7 @@ function ProductFormModalContent({
 
             <View style={groupStyle}>
               <View style={fieldStyle}>
-                <Text style={styles.label}>Categoría</Text>
+                <Text style={styles.label}>Categoría *</Text>
                 <TextInput
                   style={styles.input}
                   value={category}
@@ -162,7 +159,7 @@ function ProductFormModalContent({
                   placeholder="Categoría"
                 />
                 <View style={styles.chipsRow}>
-                  {suggestedCategories.map((cat) => (
+                  {categories.map((cat) => (
                     <Pressable
                       key={cat}
                       onPress={() => setCategory(cat)}
