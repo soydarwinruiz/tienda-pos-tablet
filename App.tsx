@@ -7,6 +7,7 @@ import {
   Pressable,
   StyleSheet,
   Text,
+  ScrollView,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -45,8 +46,8 @@ import { DEFAULT_SETTINGS, isLowStock } from './src/utils/posCalculations';
 type TabId = 'pos' | 'inventory' | 'reports' | 'settings';
 
 export default function App() {
-  const { width } = useWindowDimensions();
-  const isTablet = width >= 768;
+  const { width, fontScale } = useWindowDimensions();
+  const showSidebar = width >= 960 * Math.max(1, fontScale);
 
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState<TabId>('pos');
@@ -164,7 +165,7 @@ export default function App() {
       icon: 'cube-outline',
       badge: lowStockCount > 0 ? lowStockCount : undefined,
     },
-    { id: 'reports', label: 'Caja y Reportes', icon: 'bar-chart-outline' },
+    { id: 'reports', label: showSidebar ? 'Caja y Reportes' : 'Reportes', icon: 'bar-chart-outline' },
     { id: 'settings', label: 'Ajustes', icon: 'settings-outline' },
   ];
 
@@ -183,9 +184,9 @@ export default function App() {
     <SafeAreaProvider>
       <SafeAreaView style={styles.appShell} edges={['top', 'left', 'right', 'bottom']}>
         <StatusBar style="dark" />
-        <View style={[styles.container, !isTablet && { flexDirection: 'column' }]}>
-          {isTablet ? (
-            <View style={styles.sidebar}>
+        <View style={[styles.container, !showSidebar && { flexDirection: 'column' }]}>
+          {showSidebar ? (
+            <ScrollView style={styles.sidebar} contentContainerStyle={styles.sidebarContent}>
               <View style={styles.brandBox}>
                 <View style={styles.brandIcon}>
                   <Ionicons name="bag-handle" size={22} color={COLORS.white} />
@@ -227,7 +228,7 @@ export default function App() {
                   );
                 })}
               </View>
-            </View>
+            </ScrollView>
           ) : null}
 
           <View style={styles.mainContent}>
@@ -235,7 +236,6 @@ export default function App() {
               <PosScreen
                 products={products}
                 settings={settings}
-                isTablet={isTablet}
                 onCompleteSale={handleCompleteSale}
               />
             ) : activeTab === 'inventory' ? (
@@ -257,6 +257,7 @@ export default function App() {
               />
             ) : (
               <SettingsScreen
+                key={JSON.stringify(settings)}
                 settings={settings}
                 products={products}
                 sales={sales}
@@ -269,7 +270,7 @@ export default function App() {
             )}
           </View>
 
-          {!isTablet ? (
+          {!showSidebar ? (
             <View style={styles.bottomBar}>
               {navItems.map((item) => {
                 const active = activeTab === item.id;
@@ -339,7 +340,10 @@ const styles = StyleSheet.create({
   },
   sidebar: {
     width: 190,
+    flexGrow: 0,
     backgroundColor: COLORS.sidebar,
+  },
+  sidebarContent: {
     padding: 14,
     gap: 20,
   },
@@ -425,6 +429,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   bottomNavLabel: {
+    textAlign: 'center',
     fontSize: 11,
     fontWeight: '600',
     color: COLORS.textMuted,

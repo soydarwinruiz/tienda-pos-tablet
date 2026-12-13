@@ -1,15 +1,15 @@
-# TiendaPOS Tablet — Sistema de Inventario y Ventas (Android Tablet)
+# TiendaPOS Tablet — Sistema de Inventario y Ventas (Android)
 
-Sistema de Punto de Venta (POS) e Inventario **100% offline** construido con **React Native + Expo + TypeScript + SQLite** y optimizado para pantallas de **tablet Android** (horizontal y vertical).
+Sistema de Punto de Venta (POS) e Inventario **100% offline** construido con **React Native + Expo + TypeScript + SQLite** y adaptado a **celulares y tablets Android** en horizontal y vertical.
 
 ## Funcionalidades incluidas
 
 - **Punto de Venta táctil (POS)**:
-  - Vista dividida para tablet (catálogo a la izquierda y carrito/cobro a la derecha).
+  - Catálogo y carrito juntos cuando hay espacio. En pantallas estrechas, toca **Carrito** para revisar el total y cobrar, o **Catálogo** para seguir agregando productos.
   - Búsqueda rápida, filtros por categoría y descuentos por artículo o globales.
   - Cobro con **Efectivo** (botones rápidos y cálculo automático de cambio), **Tarjeta** y **Transferencia**.
 - **Escáner de códigos de barras**:
-  - **Cámara de la tablet** (`expo-camera`) con linterna y soporte para EAN-13, EAN-8, UPC, Code128, QR, etc.
+  - **Cámara del dispositivo** (`expo-camera`) con linterna y soporte para EAN-13, EAN-8, UPC, Code128, QR, etc.
   - **Lector USB / Bluetooth** en modo teclado HID: escanea en el buscador del POS y presiona Enter para agregar al carrito al instante.
 - **Control de Inventario**:
   - Alta, edición y eliminación de productos con margen de ganancia calculado.
@@ -24,14 +24,14 @@ Sistema de Punto de Venta (POS) e Inventario **100% offline** construido con **R
 - **Respaldo local JSON**:
   - Exporta e importa un respaldo completo en JSON para guardar en Google Drive, memoria USB o compartir.
 
-## Cómo probarlo en tu tablet Android
+## Cómo probarlo en tu celular o tablet Android
 
-1. Instala la app **Expo Go** desde Google Play Store en tu tablet Android (asegúrate de estar en la misma red Wi-Fi que tu PC).
+1. Instala la app **Expo Go** desde Google Play Store en tu celular o tablet Android (asegúrate de estar en la misma red Wi-Fi que tu PC).
 2. En la carpeta del proyecto ejecuta:
    ```bash
    pnpm start
    ```
-3. Escanea el código QR con Expo Go en tu tablet.
+3. Escanea el código QR con Expo Go en tu dispositivo.
 
 ## Cómo compilar el APK automáticamente en GitHub (Gratis)
 
@@ -40,7 +40,7 @@ El proyecto ya incluye el workflow [`.github/workflows/build-android-apk.yml`](.
 1. Crea un repositorio nuevo en GitHub (por ejemplo `tienda-pos-tablet`).
 2. Sube esta carpeta al repositorio (con GitHub Desktop, `git push`, o subiendo los archivos desde la web de GitHub; **no subas `node_modules/`**).
 3. En GitHub, abre la pestaña **Actions** → **Compilar APK Android** (se ejecuta automáticamente al hacer `push` a `main`/`master` o manualmente con **Run workflow**).
-4. Al terminar el workflow, descarga el archivo **TiendaPOS-Tablet-APK** (`app-release.apk`) desde la sección **Artifacts** e instálalo en tu tablet Android.
+4. Al terminar el workflow, descarga el archivo **TiendaPOS-Tablet-APK** (`app-release.apk`) desde la sección **Artifacts** e instálalo en tu celular o tablet Android.
 
 ## Cómo generar un APK instalable con EAS (opcional)
 
@@ -53,7 +53,7 @@ El proyecto ya incluye el workflow [`.github/workflows/build-android-apk.yml`](.
    ```bash
    eas build -p android --profile preview
    ```
-3. Descarga el `.apk` generado e instálalo directamente en tu tablet Android.
+3. Descarga el `.apk` generado e instálalo directamente en tu celular o tablet Android.
 
 ## Comandos de verificación
 

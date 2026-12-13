@@ -32,7 +32,7 @@
       [
         "expo-camera",
         {
-          "cameraPermission": "Permite usar la cámara de la tablet para escanear códigos de barras de productos."
+          "cameraPermission": "Permite usar la cámara del dispositivo para escanear códigos de barras de productos."
         }
       ]
     ]

@@ -5,9 +5,11 @@ import {
   Modal,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { COLORS, RADII } from '../theme';
@@ -19,27 +21,29 @@ interface BarcodeScannerModalProps {
   onScanned: (barcode: string) => void;
 }
 
-export function BarcodeScannerModal({
+export function BarcodeScannerModal(props: BarcodeScannerModalProps) {
+  return props.visible ? <BarcodeScannerModalContent {...props} /> : null;
+}
+
+function BarcodeScannerModalContent({
   visible,
   title = 'Escanear código de barras',
   onClose,
   onScanned,
 }: BarcodeScannerModalProps) {
+  const { height } = useWindowDimensions();
   const [permission, requestPermission] = useCameraPermissions();
   const [torch, setTorch] = useState(false);
   const [manualCode, setManualCode] = useState('');
   const lastScanRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
 
+  const requested = useRef(false);
   useEffect(() => {
-    if (visible) {
-      setManualCode('');
-      if (Platform.OS !== 'web' && permission && !permission.granted && permission.canAskAgain) {
-        void requestPermission();
-      }
-    } else {
-      setTorch(false);
+    if (!requested.current && Platform.OS !== 'web' && permission?.canAskAgain && !permission.granted) {
+      requested.current = true;
+      void requestPermission();
     }
-  }, [visible, permission, requestPermission]);
+  }, [permission, requestPermission]);
 
   const handleBarcodeScanned = (result: BarcodeScanningResult) => {
     const code = result.data?.trim();
@@ -62,7 +66,11 @@ export function BarcodeScannerModal({
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.card}>
+        <ScrollView
+          style={styles.card}
+          contentContainerStyle={styles.cardContent}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Ionicons name="barcode-outline" size={24} color={COLORS.primary} />
@@ -73,7 +81,7 @@ export function BarcodeScannerModal({
             </Pressable>
           </View>
 
-          <View style={styles.cameraWrapper}>
+          <View style={[styles.cameraWrapper, permission?.granted && { height: Math.max(200, Math.min(300, height * 0.55)) }]}>
             {!permission ? (
               <View style={styles.centerBox}>
                 <Text style={styles.infoText}>Verificando permiso de cámara...</Text>
@@ -139,7 +147,7 @@ export function BarcodeScannerModal({
               <Text style={styles.manualBtnText}>Usar código</Text>
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -151,13 +159,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.7)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   card: {
     width: '100%',
     maxWidth: 560,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.xl,
+    flexGrow: 0,
+    maxHeight: '100%',
+  },
+  cardContent: {
     padding: 20,
     gap: 16,
   },
@@ -167,11 +179,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerLeft: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   title: {
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.text,
@@ -182,7 +196,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.surfaceAlt,
   },
   cameraWrapper: {
-    height: 300,
+    minHeight: 200,
     borderRadius: RADII.lg,
     overflow: 'hidden',
     backgroundColor: '#0B1220',
@@ -192,7 +206,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   centerBox: {
-    flex: 1,
+    flexGrow: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
@@ -255,9 +269,11 @@ const styles = StyleSheet.create({
   },
   manualRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   manualInput: {
+    minWidth: 150,
     flex: 1,
     borderWidth: 1,
     borderColor: COLORS.border,

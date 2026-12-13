@@ -293,7 +293,7 @@ export function ReportsScreen({
         ) : (
           periodSales.map((sale) => (
             <View key={sale.id} style={styles.saleRow}>
-              <Pressable onPress={() => onSelectTicket(sale)} style={{ flex: 1, gap: 2 }}>
+              <Pressable onPress={() => onSelectTicket(sale)} style={{ flex: 1, minWidth: 150, gap: 2 }}>
                 <View style={styles.saleTop}>
                   <Text style={styles.saleTicket}>{sale.ticketNumber}</Text>
                   <View
@@ -348,7 +348,11 @@ export function ReportsScreen({
           style={styles.modalBackdrop}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.modalCard}>
+          <ScrollView
+            style={styles.modalCard}
+            contentContainerStyle={styles.cardContent}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.modalTitle}>
               {cashModalType === 'out'
                 ? 'Registrar retiro de caja'
@@ -418,7 +422,7 @@ export function ReportsScreen({
                 <Text style={styles.saveBtnText}>Guardar</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
     </ScrollView>
@@ -604,6 +608,7 @@ const styles = StyleSheet.create({
     fontStyle: 'italic',
   },
   saleRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
@@ -613,6 +618,7 @@ const styles = StyleSheet.create({
   },
   saleTop: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },
@@ -652,13 +658,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   modalCard: {
     width: '100%',
     maxWidth: 420,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.xl,
+    flexGrow: 0,
+    maxHeight: '100%',
+  },
+  cardContent: {
     padding: 20,
     gap: 12,
   },
@@ -698,6 +708,7 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: 10,
   },

@@ -10,6 +10,7 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
@@ -22,11 +23,11 @@ import {
   formatCurrency,
   isLowStock,
 } from '../utils/posCalculations';
+import { salesLayout } from '../utils/layout';
 
 interface PosScreenProps {
   products: Product[];
   settings: StoreSettings;
-  isTablet: boolean;
   onCompleteSale: (params: {
     items: CartItem[];
     globalDiscountPercent: number;
@@ -42,7 +43,6 @@ const DISCOUNT_PRESETS = [0, 5, 10, 15, 20];
 export function PosScreen({
   products,
   settings,
-  isTablet,
   onCompleteSale,
 }: PosScreenProps) {
   const [search, setSearch] = useState('');
@@ -249,16 +249,19 @@ export function PosScreen({
     }
   };
 
-  const numColumns = isTablet ? 3 : 2;
+  const { fontScale } = useWindowDimensions();
+  const [area, setArea] = useState({ width: 0, height: 0 });
+  const { split, cartWidth, columns: numColumns } = salesLayout(area.width, fontScale);
+  const short = area.height < 400 * fontScale;
 
-  const catalogPane = (
-    <View style={styles.catalogPane}>
+  const filters = (
+    <View style={{ gap: 10 }}>
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
           <Ionicons name="search-outline" size={20} color={COLORS.textMuted} />
           <TextInput
             style={styles.searchInput}
-            placeholder={isTablet ? 'Buscar producto o escanear código (USB/BT)...' : 'Buscar o código...'}
+            placeholder={split ? 'Buscar producto o escanear código (USB/BT)...' : 'Buscar o código...'}
             placeholderTextColor={COLORS.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -280,7 +283,7 @@ export function PosScreen({
 
         <Pressable onPress={() => setScannerOpen(true)} style={styles.cameraScanBtn}>
           <Ionicons name="barcode-outline" size={22} color={COLORS.white} />
-          {isTablet ? <Text style={styles.cameraScanText}>Cámara</Text> : null}
+          {split ? <Text style={styles.cameraScanText}>Cámara</Text> : null}
         </Pressable>
       </View>
 
@@ -312,13 +315,19 @@ export function PosScreen({
           );
         })}
       </ScrollView>
+    </View>
+  );
 
+  const catalogPane = (
+    <View style={styles.catalogPane}>
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={filters}
         key={`grid-${numColumns}`}
         data={filteredProducts}
         keyExtractor={(item) => item.id}
         numColumns={numColumns}
-        columnWrapperStyle={styles.gridRow}
+        columnWrapperStyle={numColumns > 1 ? styles.gridRow : undefined}
         contentContainerStyle={styles.gridContent}
         ListEmptyComponent={
           <View style={styles.emptyBox}>
@@ -397,7 +406,7 @@ export function PosScreen({
         const line = calculateLineSubtotal(item);
         return (
           <View key={item.productId} style={styles.cartItem}>
-            <View style={{ flex: 1 }}>
+            <View style={{ width: '100%' }}>
               <Text style={styles.cartItemName} numberOfLines={1}>
                 {item.name}
               </Text>
@@ -607,53 +616,42 @@ export function PosScreen({
 
   const cartPane = (
     <KeyboardAvoidingView
-      style={styles.cartPane}
+      style={[styles.cartPane, split && { flex: 0, width: cartWidth }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.cartHeader}>
-        <View style={styles.cartTitleRow}>
-          <Ionicons name="cart-outline" size={22} color={COLORS.primary} />
-          <Text style={styles.cartTitle}>Ticket actual ({totalUnitsInCart})</Text>
+      <ScrollView
+        style={styles.cartList}
+        contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.cartHeader}>
+          <View style={styles.cartTitleRow}>
+            <Ionicons name="cart-outline" size={22} color={COLORS.primary} />
+            <Text style={styles.cartTitle}>Ticket actual ({totalUnitsInCart})</Text>
+          </View>
+          {cart.length > 0 ? (
+            <Pressable onPress={handleClearCart} style={styles.clearBtn}>
+              <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
+              <Text style={styles.clearBtnText}>Vaciar</Text>
+            </Pressable>
+          ) : null}
         </View>
-        {cart.length > 0 ? (
-          <Pressable onPress={handleClearCart} style={styles.clearBtn}>
-            <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
-            <Text style={styles.clearBtnText}>Vaciar</Text>
-          </Pressable>
-        ) : null}
-      </View>
-
-      {isTablet ? (
-        <>
-          <ScrollView
-            style={styles.cartList}
-            contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            {cartItemsContent}
-          </ScrollView>
-          {checkoutDetailsContent}
-          {chargeButton}
-        </>
-      ) : (
-        <>
-          <ScrollView
-            style={styles.cartList}
-            contentContainerStyle={{ gap: 8, paddingBottom: 12 }}
-            keyboardShouldPersistTaps="handled"
-          >
-            {cartItemsContent}
-            {checkoutDetailsContent}
-          </ScrollView>
-          {chargeButton}
-        </>
-      )}
+        {cartItemsContent}
+        {checkoutDetailsContent}
+        {short && chargeButton}
+      </ScrollView>
+      {!short && chargeButton}
     </KeyboardAvoidingView>
   );
 
   return (
-    <View style={styles.root}>
-      {!isTablet ? (
+    <View
+      style={styles.root}
+      onLayout={({ nativeEvent: { layout } }) =>
+        setArea({ width: layout.width, height: layout.height })
+      }
+    >
+      {!split ? (
         <View style={styles.mobileSwitchBar}>
           <Pressable
             onPress={() => setMobilePane('catalog')}
@@ -690,8 +688,8 @@ export function PosScreen({
         </View>
       ) : null}
 
-      <View style={[styles.body, !isTablet && { padding: 10 }]}>
-        {isTablet ? (
+      <View style={[styles.body, !split && { padding: 10 }]}>
+        {split ? (
           <>
             {catalogPane}
             {cartPane}
@@ -731,6 +729,7 @@ const styles = StyleSheet.create({
     paddingTop: 10,
   },
   mobileSwitchBtn: {
+    justifyContent: 'center',
     flex: 1,
     paddingVertical: 10,
     borderRadius: RADII.md,
@@ -744,6 +743,7 @@ const styles = StyleSheet.create({
     borderColor: COLORS.primary,
   },
   mobileSwitchText: {
+    textAlign: 'center',
     fontWeight: '700',
     color: COLORS.text,
   },
@@ -751,7 +751,7 @@ const styles = StyleSheet.create({
     color: COLORS.white,
   },
   catalogPane: {
-    flex: 1.45,
+    flex: 1,
     gap: 10,
   },
   searchRow: {
@@ -799,12 +799,13 @@ const styles = StyleSheet.create({
     borderRadius: RADII.sm,
   },
   feedbackText: {
+    flexShrink: 1,
     color: COLORS.success,
     fontWeight: '700',
     fontSize: 13,
   },
   categoryScroll: {
-    maxHeight: 42,
+    flexGrow: 0,
   },
   categoryRow: {
     gap: 8,
@@ -894,6 +895,7 @@ const styles = StyleSheet.create({
   },
   productBottomRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'flex-end',
   },
@@ -927,15 +929,18 @@ const styles = StyleSheet.create({
   },
   cartHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
   },
   cartTitleRow: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   cartTitle: {
+    flexShrink: 1,
     fontSize: 17,
     fontWeight: '800',
     color: COLORS.text,
@@ -963,6 +968,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cartItem: {
+    justifyContent: 'space-between',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -977,6 +983,7 @@ const styles = StyleSheet.create({
   },
   cartItemSubRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     marginTop: 2,
@@ -1008,8 +1015,8 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   qtyBtn: {
-    width: 30,
-    height: 30,
+    width: 44,
+    height: 44,
     borderRadius: 8,
     backgroundColor: COLORS.surface,
     borderWidth: 1,
@@ -1039,6 +1046,7 @@ const styles = StyleSheet.create({
   },
   discountRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
@@ -1050,6 +1058,7 @@ const styles = StyleSheet.create({
   },
   discPills: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 5,
   },
   discPill: {
@@ -1074,6 +1083,7 @@ const styles = StyleSheet.create({
   },
   summaryRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
   },
   summaryLabel: {
@@ -1087,6 +1097,7 @@ const styles = StyleSheet.create({
   },
   totalRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'space-between',
     alignItems: 'center',
     marginTop: 2,
@@ -1103,9 +1114,11 @@ const styles = StyleSheet.create({
   },
   paymentMethods: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 6,
   },
   payChip: {
+    minWidth: 105,
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
@@ -1119,6 +1132,7 @@ const styles = StyleSheet.create({
     backgroundColor: COLORS.sidebar,
   },
   payChipText: {
+    flexShrink: 1,
     fontSize: 12,
     fontWeight: '700',
     color: COLORS.text,
@@ -1130,11 +1144,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   cashInputRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     gap: 8,
     alignItems: 'center',
   },
   cashInput: {
+    minWidth: 120,
     flex: 1,
     borderWidth: 1,
     borderColor: COLORS.border,
@@ -1204,6 +1220,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#94A3B8',
   },
   chargeBtnText: {
+    flexShrink: 1,
     color: COLORS.white,
     fontSize: 17,
     fontWeight: '800',

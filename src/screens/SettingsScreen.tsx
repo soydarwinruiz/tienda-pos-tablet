@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Pressable,
@@ -47,17 +47,6 @@ export function SettingsScreen({
   const [taxIncluded, setTaxIncluded] = useState(settings.taxIncluded);
   const [receiptFooter, setReceiptFooter] = useState(settings.receiptFooter);
   const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    setStoreName(settings.storeName);
-    setStoreAddress(settings.storeAddress);
-    setStorePhone(settings.storePhone);
-    setTaxId(settings.taxId);
-    setCurrencySymbol(settings.currencySymbol);
-    setTaxRateText(String(settings.taxRatePercent));
-    setTaxIncluded(settings.taxIncluded);
-    setReceiptFooter(settings.receiptFooter);
-  }, [settings]);
 
   const handleSave = async () => {
     const parsedTax = parseFloat(taxRateText.replace(',', '.')) || 0;
@@ -140,11 +129,11 @@ export function SettingsScreen({
           <TextInput style={styles.input} value={storeAddress} onChangeText={setStoreAddress} />
 
           <View style={styles.twoCol}>
-            <View style={{ minWidth: 140, flex: 1 }}>
+            <View style={styles.contactField}>
               <Text style={styles.label}>Teléfono</Text>
               <TextInput style={styles.input} value={storePhone} onChangeText={setStorePhone} />
             </View>
-            <View style={{ minWidth: 140, flex: 1 }}>
+            <View style={styles.contactField}>
               <Text style={styles.label}>RFC / NIT / RUC (opcional)</Text>
               <TextInput style={styles.input} value={taxId} onChangeText={setTaxId} />
             </View>
@@ -230,7 +219,7 @@ export function SettingsScreen({
       <View style={styles.card}>
         <Text style={styles.cardTitle}>Respaldos y base de datos local (Sin internet)</Text>
         <Text style={styles.backupDesc}>
-          Todos tus datos se guardan en la tablet. Exporta un archivo JSON periódico para
+          Todos tus datos se guardan en este dispositivo. Exporta un archivo JSON periódico para
           resguardar tu inventario y ventas en Drive, USB o WhatsApp.
         </Text>
 
@@ -346,9 +335,10 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     backgroundColor: COLORS.bg,
   },
+  contactField: {
+    gap: 4,
+  },
   twoCol: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
     gap: 10,
   },
   currencyRow: {
@@ -423,6 +413,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
   },
   backupBtnText: {
+    flexShrink: 1,
     color: COLORS.white,
     fontWeight: '700',
   },
@@ -438,6 +429,7 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
   },
   restoreBtnText: {
+    flexShrink: 1,
     color: COLORS.text,
     fontWeight: '700',
   },

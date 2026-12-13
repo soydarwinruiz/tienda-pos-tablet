@@ -142,8 +142,8 @@ export function InventoryScreen({
     setStockModalProduct(null);
   };
 
-  return (
-    <View style={styles.root}>
+  const header = (
+    <View style={{ gap: 12 }}>
       <View style={styles.topHeader}>
         <View>
           <Text style={styles.title}>Inventario</Text>
@@ -215,7 +215,7 @@ export function InventoryScreen({
           <Ionicons name="search-outline" size={19} color={COLORS.textMuted} />
           <TextInput
             style={styles.searchInput}
-            placeholder="Buscar por nombre, código o categoría..."
+            placeholder="Buscar producto..."
             placeholderTextColor={COLORS.textMuted}
             value={search}
             onChangeText={setSearch}
@@ -289,7 +289,14 @@ export function InventoryScreen({
         </ScrollView>
       </View>
 
+    </View>
+  );
+
+  return (
+    <View style={styles.root}>
       <FlatList
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={header}
         data={filteredProducts}
         keyExtractor={(item) => item.id}
         contentContainerStyle={styles.listContent}
@@ -415,7 +422,11 @@ export function InventoryScreen({
           style={styles.modalBackdrop}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <View style={styles.stockModalCard}>
+          <ScrollView
+            style={styles.stockModalCard}
+            contentContainerStyle={styles.cardContent}
+            keyboardShouldPersistTaps="handled"
+          >
             <Text style={styles.modalTitle}>Ajustar stock</Text>
             <Text style={styles.modalSub}>{stockModalProduct?.name}</Text>
             <TextInput
@@ -450,7 +461,7 @@ export function InventoryScreen({
                 <Text style={styles.primaryBtnText}>Guardar stock</Text>
               </Pressable>
             </View>
-          </View>
+          </ScrollView>
         </KeyboardAvoidingView>
       </Modal>
     </View>
@@ -482,6 +493,7 @@ const styles = StyleSheet.create({
   },
   headerActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
   },
   primaryBtn: {
@@ -625,7 +637,7 @@ const styles = StyleSheet.create({
   },
   rowMain: {
     flex: 1,
-    minWidth: 220,
+    minWidth: 200,
     gap: 3,
   },
   rowTitleLine: {
@@ -669,6 +681,7 @@ const styles = StyleSheet.create({
   },
   rowControls: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
   },
@@ -722,13 +735,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   stockModalCard: {
     width: '100%',
     maxWidth: 380,
     backgroundColor: COLORS.surface,
     borderRadius: RADII.xl,
+    flexGrow: 0,
+    maxHeight: '100%',
+  },
+  cardContent: {
     padding: 20,
     gap: 12,
   },
@@ -754,6 +771,7 @@ const styles = StyleSheet.create({
   },
   quickAddRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
     justifyContent: 'center',
   },
@@ -769,6 +787,7 @@ const styles = StyleSheet.create({
   },
   modalActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     justifyContent: 'flex-end',
     gap: 10,
     marginTop: 4,

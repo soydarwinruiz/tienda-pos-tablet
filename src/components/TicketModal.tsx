@@ -60,7 +60,11 @@ export function TicketModal({ sale, settings, onClose }: TicketModalProps) {
   return (
     <Modal visible={Boolean(sale)} animationType="fade" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.card}>
+        <ScrollView
+          style={styles.card}
+          contentContainerStyle={styles.cardContent}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.header}>
             <View style={styles.headerLeft}>
               <Ionicons name="receipt-outline" size={24} color={COLORS.primary} />
@@ -71,7 +75,7 @@ export function TicketModal({ sale, settings, onClose }: TicketModalProps) {
             </Pressable>
           </View>
 
-          <ScrollView style={styles.paperScroll} contentContainerStyle={styles.paper}>
+          <View style={[styles.paperScroll, styles.paper]}>
             <Text style={styles.storeName}>{settings.storeName}</Text>
             {settings.storeAddress ? (
               <Text style={styles.storeMeta}>{settings.storeAddress}</Text>
@@ -163,7 +167,7 @@ export function TicketModal({ sale, settings, onClose }: TicketModalProps) {
 
             <View style={styles.dashedLine} />
             <Text style={styles.footerText}>{settings.receiptFooter}</Text>
-          </ScrollView>
+          </View>
 
           <View style={styles.actions}>
             <Pressable
@@ -187,7 +191,7 @@ export function TicketModal({ sale, settings, onClose }: TicketModalProps) {
               <Text style={styles.actionText}>Listo</Text>
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </View>
     </Modal>
   );
@@ -199,14 +203,17 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   card: {
     width: '100%',
     maxWidth: 480,
-    maxHeight: '92%',
     backgroundColor: COLORS.surface,
     borderRadius: RADII.xl,
+    flexGrow: 0,
+    maxHeight: '100%',
+  },
+  cardContent: {
     padding: 20,
     gap: 14,
   },
@@ -216,11 +223,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   headerLeft: {
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   title: {
+    flexShrink: 1,
     fontSize: 18,
     fontWeight: '700',
     color: COLORS.text,
@@ -258,6 +267,7 @@ const styles = StyleSheet.create({
     marginVertical: 8,
   },
   metaRow: {
+    flexWrap: 'wrap',
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
@@ -266,6 +276,7 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   metaValue: {
+    flexShrink: 1,
     fontSize: 13,
     fontWeight: '600',
     color: COLORS.text,

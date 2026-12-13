@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -11,10 +11,12 @@ import {
   Switch,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { COLORS, RADII } from '../theme';
 import { Product, ProductInput } from '../types/pos';
+import { fitsFieldPair } from '../utils/layout';
 import { BarcodeScannerModal } from './BarcodeScannerModal';
 
 interface ProductFormModalProps {
@@ -28,7 +30,11 @@ interface ProductFormModalProps {
 
 const DEFAULT_UNITS = ['pza', 'kg', 'lt', 'paq', 'caja'];
 
-export function ProductFormModal({
+export function ProductFormModal(props: ProductFormModalProps) {
+  return props.visible ? <ProductFormModalContent key={props.initialProduct?.id} {...props} /> : null;
+}
+
+function ProductFormModalContent({
   visible,
   initialProduct,
   currencySymbol,
@@ -36,42 +42,23 @@ export function ProductFormModal({
   onClose,
   onSave,
 }: ProductFormModalProps) {
-  const [name, setName] = useState('');
-  const [barcode, setBarcode] = useState('');
-  const [category, setCategory] = useState('Abarrotes');
-  const [unit, setUnit] = useState('pza');
-  const [costPrice, setCostPrice] = useState('');
-  const [salePrice, setSalePrice] = useState('');
-  const [stock, setStock] = useState('');
-  const [minStock, setMinStock] = useState('5');
-  const [active, setActive] = useState(true);
+  const { fontScale } = useWindowDimensions();
+  const [formWidth, setFormWidth] = useState(0);
+  const wide = fitsFieldPair(formWidth, fontScale);
+  const groupStyle = [styles.group, wide && styles.row];
+  const fieldStyle = wide ? styles.half : undefined;
+
+  const [name, setName] = useState(initialProduct?.name ?? '');
+  const [barcode, setBarcode] = useState(initialProduct?.barcode ?? '');
+  const [category, setCategory] = useState(initialProduct?.category ?? 'Abarrotes');
+  const [unit, setUnit] = useState(initialProduct?.unit ?? 'pza');
+  const [costPrice, setCostPrice] = useState(String(initialProduct?.costPrice ?? ''));
+  const [salePrice, setSalePrice] = useState(String(initialProduct?.salePrice ?? ''));
+  const [stock, setStock] = useState(String(initialProduct?.stock ?? '0'));
+  const [minStock, setMinStock] = useState(String(initialProduct?.minStock ?? '5'));
+  const [active, setActive] = useState(initialProduct?.active ?? true);
   const [saving, setSaving] = useState(false);
   const [scannerOpen, setScannerOpen] = useState(false);
-
-  useEffect(() => {
-    if (!visible) return;
-    if (initialProduct) {
-      setName(initialProduct.name);
-      setBarcode(initialProduct.barcode);
-      setCategory(initialProduct.category);
-      setUnit(initialProduct.unit);
-      setCostPrice(String(initialProduct.costPrice));
-      setSalePrice(String(initialProduct.salePrice));
-      setStock(String(initialProduct.stock));
-      setMinStock(String(initialProduct.minStock));
-      setActive(initialProduct.active);
-    } else {
-      setName('');
-      setBarcode('');
-      setCategory('Abarrotes');
-      setUnit('pza');
-      setCostPrice('');
-      setSalePrice('');
-      setStock('0');
-      setMinStock('5');
-      setActive(true);
-    }
-  }, [visible, initialProduct]);
 
   const parsedCost = parseFloat(costPrice.replace(',', '.')) || 0;
   const parsedSale = parseFloat(salePrice.replace(',', '.')) || 0;
@@ -123,7 +110,11 @@ export function ProductFormModal({
         style={styles.backdrop}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
-        <View style={styles.card}>
+        <ScrollView
+          style={styles.card}
+          contentContainerStyle={styles.cardContent}
+          keyboardShouldPersistTaps="handled"
+        >
           <View style={styles.header}>
             <Text style={styles.title}>
               {initialProduct ? 'Editar producto' : 'Nuevo producto'}
@@ -133,7 +124,10 @@ export function ProductFormModal({
             </Pressable>
           </View>
 
-          <ScrollView contentContainerStyle={styles.form}>
+          <View
+            style={styles.form}
+            onLayout={({ nativeEvent }) => setFormWidth(nativeEvent.layout.width)}
+          >
             <Text style={styles.label}>Nombre del producto *</Text>
             <TextInput
               style={styles.input}
@@ -144,12 +138,12 @@ export function ProductFormModal({
             />
 
             <Text style={styles.label}>Código de barras (EAN / UPC / SKU)</Text>
-            <View style={styles.barcodeRow}>
+            <View style={groupStyle}>
               <TextInput
-                style={[styles.input, { flex: 1 }]}
+                style={[styles.input, fieldStyle]}
                 value={barcode}
                 onChangeText={setBarcode}
-                placeholder="Escanea o escribe el código"
+                placeholder="Escribe el código"
                 placeholderTextColor={COLORS.textMuted}
               />
               <Pressable onPress={() => setScannerOpen(true)} style={styles.scanBtn}>
@@ -158,8 +152,8 @@ export function ProductFormModal({
               </Pressable>
             </View>
 
-            <View style={styles.twoCol}>
-              <View style={{ minWidth: 180, flex: 1 }}>
+            <View style={groupStyle}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>Categoría</Text>
                 <TextInput
                   style={styles.input}
@@ -167,11 +161,7 @@ export function ProductFormModal({
                   onChangeText={setCategory}
                   placeholder="Categoría"
                 />
-                <ScrollView
-                  horizontal
-                  showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={styles.chipsRow}
-                >
+                <View style={styles.chipsRow}>
                   {suggestedCategories.map((cat) => (
                     <Pressable
                       key={cat}
@@ -191,10 +181,10 @@ export function ProductFormModal({
                       </Text>
                     </Pressable>
                   ))}
-                </ScrollView>
+                </View>
               </View>
 
-              <View style={{ minWidth: 160, flex: 1 }}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>Unidad</Text>
                 <View style={styles.chipsRow}>
                   {DEFAULT_UNITS.map((u) => (
@@ -212,8 +202,8 @@ export function ProductFormModal({
               </View>
             </View>
 
-            <View style={styles.twoCol}>
-              <View style={{ minWidth: 135, flex: 1 }}>
+            <View style={groupStyle}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>Precio de costo ({currencySymbol})</Text>
                 <TextInput
                   style={styles.input}
@@ -223,7 +213,7 @@ export function ProductFormModal({
                   placeholder="0.00"
                 />
               </View>
-              <View style={{ minWidth: 135, flex: 1 }}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>
                   Precio de venta ({currencySymbol}) *
                   {marginPct !== null ? `  · Margen ${marginPct}%` : ''}
@@ -238,8 +228,8 @@ export function ProductFormModal({
               </View>
             </View>
 
-            <View style={styles.twoCol}>
-              <View style={{ minWidth: 135, flex: 1 }}>
+            <View style={groupStyle}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>Stock actual</Text>
                 <TextInput
                   style={styles.input}
@@ -249,7 +239,7 @@ export function ProductFormModal({
                   placeholder="0"
                 />
               </View>
-              <View style={{ minWidth: 135, flex: 1 }}>
+              <View style={fieldStyle}>
                 <Text style={styles.label}>Stock mínimo (alerta)</Text>
                 <TextInput
                   style={styles.input}
@@ -262,7 +252,7 @@ export function ProductFormModal({
             </View>
 
             <View style={styles.switchRow}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.switchTitle}>Producto activo para venta</Text>
                 <Text style={styles.switchSub}>
                   Si lo desactivas no aparecerá en el punto de venta
@@ -275,9 +265,9 @@ export function ProductFormModal({
                 thumbColor={active ? COLORS.primary : '#94A3B8'}
               />
             </View>
-          </ScrollView>
+          </View>
 
-          <View style={styles.footer}>
+          <View style={[styles.footer, wide && styles.row]}>
             <Pressable onPress={onClose} style={styles.cancelBtn}>
               <Text style={styles.cancelText}>Cancelar</Text>
             </Pressable>
@@ -290,7 +280,7 @@ export function ProductFormModal({
               <Text style={styles.saveText}>{saving ? 'Guardando...' : 'Guardar producto'}</Text>
             </Pressable>
           </View>
-        </View>
+        </ScrollView>
       </KeyboardAvoidingView>
 
       <BarcodeScannerModal
@@ -312,15 +302,18 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(15, 23, 42, 0.65)',
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: 12,
   },
   card: {
     width: '100%',
     maxWidth: 660,
-    maxHeight: '92%',
     backgroundColor: COLORS.surface,
     borderRadius: RADII.xl,
-    padding: 22,
+    flexGrow: 0,
+    maxHeight: '100%',
+  },
+  cardContent: {
+    padding: 16,
     gap: 14,
   },
   header: {
@@ -329,6 +322,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   title: {
+    flexShrink: 1,
     fontSize: 20,
     fontWeight: '800',
     color: COLORS.text,
@@ -358,11 +352,18 @@ const styles = StyleSheet.create({
     color: COLORS.text,
     backgroundColor: COLORS.bg,
   },
-  barcodeRow: {
+  group: {
+    gap: 14,
+  },
+  row: {
     flexDirection: 'row',
-    gap: 10,
+  },
+  half: {
+    flex: 1,
   },
   scanBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
@@ -371,15 +372,13 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
   },
   scanBtnText: {
+    flexShrink: 1,
+    textAlign: 'center',
     color: COLORS.white,
     fontWeight: '700',
     fontSize: 14,
   },
-  twoCol: {
-    flexDirection: 'row',
-    gap: 14,
-    flexWrap: 'wrap',
-  },
+
   chipsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
@@ -387,6 +386,9 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   chip: {
+    maxWidth: '100%',
+    minHeight: 36,
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: RADII.sm,
@@ -407,6 +409,7 @@ const styles = StyleSheet.create({
     color: COLORS.primaryDark,
   },
   switchRow: {
+    gap: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
@@ -425,7 +428,6 @@ const styles = StyleSheet.create({
     color: COLORS.textMuted,
   },
   footer: {
-    flexDirection: 'row',
     justifyContent: 'flex-end',
     gap: 12,
     borderTopWidth: 1,
@@ -433,6 +435,9 @@ const styles = StyleSheet.create({
     paddingTop: 14,
   },
   cancelBtn: {
+    alignItems: 'center',
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: 18,
     paddingVertical: 12,
     borderRadius: RADII.md,
@@ -443,6 +448,8 @@ const styles = StyleSheet.create({
     color: COLORS.text,
   },
   saveBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -452,6 +459,8 @@ const styles = StyleSheet.create({
     borderRadius: RADII.md,
   },
   saveText: {
+    flexShrink: 1,
+    textAlign: 'center',
     color: COLORS.white,
     fontWeight: '700',
     fontSize: 15,
