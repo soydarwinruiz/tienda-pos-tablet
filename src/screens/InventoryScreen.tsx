@@ -136,9 +136,9 @@ export function InventoryScreen({
 
   const handleApplyExactStock = async () => {
     if (!stockModalProduct) return;
-    const parsed = parseInt(stockInputValue, 10);
+    const parsed = parseFloat(stockInputValue.replace(',', '.'));
     if (Number.isNaN(parsed) || parsed < 0) {
-      Alert.alert('Cantidad inválida', 'Ingresa un número entero mayor o igual a 0.');
+      Alert.alert('Cantidad inválida', 'Ingresa un número mayor o igual a 0.');
       return;
     }
     await onAdjustStock(stockModalProduct.id, parsed, 'set');
@@ -444,7 +444,7 @@ export function InventoryScreen({
                 <Pressable
                   key={add}
                   onPress={() => {
-                    const current = parseInt(stockInputValue, 10) || 0;
+                    const current = parseFloat(stockInputValue.replace(',', '.')) || 0;
                     setStockInputValue(String(current + add));
                   }}
                   style={styles.quickAddChip}
