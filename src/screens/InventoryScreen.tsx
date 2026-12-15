@@ -18,7 +18,8 @@ import { BarcodeScannerModal } from '../components/BarcodeScannerModal';
 import { ProductFormModal } from '../components/ProductFormModal';
 import { COLORS, RADII } from '../theme';
 import { Product, ProductInput, StoreSettings } from '../types/pos';
-import { exportTextFile } from '../utils/deviceExport';
+import { exportTextFile, pickInventoryCsvFile } from '../utils/deviceExport';
+import { importProductsCsv } from '../utils/importProductsCsv';
 import { productsToCsv } from '../utils/exportFormats';
 import { formatCurrency, isLowStock } from '../utils/posCalculations';
 
@@ -119,6 +120,40 @@ export function InventoryScreen({
     }
   };
 
+  const handleImportCsv = async () => {
+    try {
+      const raw = await pickInventoryCsvFile();
+      if (raw === null) return;
+      const imported = importProductsCsv(raw);
+      const duplicateCodes = new Set<string>();
+      for (const product of imported) {
+        if (product.barcode && duplicateCodes.has(product.barcode)) {
+          Alert.alert('CSV inválido', `Código repetido en el archivo: ${product.barcode}`);
+          return;
+        }
+        if (product.barcode) duplicateCodes.add(product.barcode);
+      }
+      Alert.alert('Importar inventario', `Se procesarán ${imported.length} productos. Si el código de barras ya existe se actualizará ese producto. Los demás se crearán. ¿Continuar?`, [
+        { text: 'Cancelar', style: 'cancel' },
+        { text: 'Importar', onPress: () => { void (async () => {
+          let completed = 0;
+          try {
+            for (const product of imported) {
+              const current = products.find(p => !!product.barcode && p.barcode === product.barcode);
+              await onSaveProduct({ ...product, id: current?.id });
+              completed++;
+            }
+            Alert.alert('Importación completa', `${completed} productos procesados.`);
+          } catch (error) {
+            Alert.alert('Importación parcial', `Se procesaron ${completed} productos. ${error instanceof Error ? error.message : 'Error desconocido'}`);
+          }
+        })(); } },
+      ]);
+    } catch (error) {
+      Alert.alert('Error de CSV', error instanceof Error ? error.message : 'No se pudo leer el archivo.');
+    }
+  };
+
   const confirmDelete = (product: Product) => {
     Alert.alert(
       'Eliminar producto',
@@ -155,6 +190,10 @@ export function InventoryScreen({
           </Text>
         </View>
         <View style={styles.headerActions}>
+          <Pressable onPress={() => void handleImportCsv()} style={styles.secondaryBtn}>
+            <Ionicons name="cloud-upload-outline" size={18} color={COLORS.text} />
+            <Text style={styles.secondaryBtnText}>Importar CSV</Text>
+          </Pressable>
           <Pressable onPress={() => void handleExportCsv()} style={styles.secondaryBtn}>
             <Ionicons name="download-outline" size={18} color={COLORS.text} />
             <Text style={styles.secondaryBtnText}>Exportar CSV</Text>
