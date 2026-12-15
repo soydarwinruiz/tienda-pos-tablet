@@ -295,9 +295,9 @@ export function PosScreen({
   const confirmQuantity = () => {
     if (!quantityEditor) return;
     const raw = quantityText.trim();
-    const amount = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1) {
-      Alert.alert('Cantidad inválida', 'Escribe un número entero mayor que cero.');
+    const amount = Number(raw.replace(',', '.'));
+    if (!/^\d+([.,]\d{1,3})?$/.test(raw) || !Number.isFinite(amount) || amount <= 0) {
+      Alert.alert('Cantidad inválida', 'Escribe una cantidad mayor que cero, con máximo tres decimales.');
       return;
     }
     if (quantityEditor.mode === 'add') {
@@ -902,7 +902,7 @@ export function PosScreen({
               style={styles.quantityInput}
               value={quantityText}
               onChangeText={setQuantityText}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
               selectTextOnFocus
               maxLength={8}
               accessibilityLabel="Cantidad de unidades"
