@@ -389,10 +389,12 @@ export function ReportsScreen({
             <Text style={styles.modalTitle}>
               {cashModalType === 'out'
                 ? 'Registrar retiro de caja'
+                : cashModalType === 'close'
+                ? 'Arqueo: efectivo contado'
                 : 'Registrar fondo / ingreso de efectivo'}
             </Text>
 
-            {cashModalType !== 'out' ? (
+            {cashModalType !== 'out' && cashModalType !== 'close' ? (
               <View style={styles.typeToggleRow}>
                 <Pressable
                   onPress={() => setCashModalType('open')}
@@ -434,7 +436,7 @@ export function ReportsScreen({
               value={cashAmount}
               onChangeText={setCashAmount}
               keyboardType="decimal-pad"
-              placeholder={`Monto (${c})`}
+              placeholder={cashModalType === 'close' ? `Efectivo contado (${c})` : `Monto (${c})`}
               autoFocus
             />
             <TextInput
