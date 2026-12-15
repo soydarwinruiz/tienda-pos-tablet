@@ -346,7 +346,9 @@ export function PosScreen({
     setNotes('');
   };
 
+  const checkoutLockedRef = useRef(false);
   const handleCheckout = async () => {
+    if (checkoutLockedRef.current) return;
     if (cart.length === 0) {
       Alert.alert('Carrito vacío', 'Agrega productos antes de cobrar.');
       return;
@@ -359,6 +361,7 @@ export function PosScreen({
       return;
     }
 
+    checkoutLockedRef.current = true;
     try {
       setProcessing(true);
       await onCompleteSale({
@@ -381,6 +384,7 @@ export function PosScreen({
         err instanceof Error ? err.message : 'No se pudo registrar la venta.'
       );
     } finally {
+      checkoutLockedRef.current = false;
       setProcessing(false);
     }
   };
