@@ -15,6 +15,8 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { TicketModal } from './src/components/TicketModal';
 import {
   addCashMovement,
+  addCreditPayment,
+  loadCreditPayments,
   adjustProductStock,
   clearAllData,
   deleteProduct,
@@ -28,6 +30,7 @@ import {
   voidSale,
 } from './src/db/posRepository';
 import { InventoryScreen } from './src/screens/InventoryScreen';
+import { CreditsScreen } from './src/screens/CreditsScreen';
 import { PosScreen } from './src/screens/PosScreen';
 import { ReportsScreen } from './src/screens/ReportsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
@@ -36,6 +39,7 @@ import {
   BackupPayload,
   CashMovement,
   CashMovementType,
+  CreditPayment,
   PaymentMethod,
   Product,
   ProductInput,
@@ -44,7 +48,7 @@ import {
 } from './src/types/pos';
 import { DEFAULT_SETTINGS, isLowStock } from './src/utils/posCalculations';
 
-type TabId = 'pos' | 'inventory' | 'reports' | 'settings';
+type TabId = 'pos' | 'inventory' | 'credits' | 'reports' | 'settings';
 
 export default function App() {
   const { width, fontScale } = useWindowDimensions();
@@ -55,11 +59,13 @@ export default function App() {
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
   const [cashMovements, setCashMovements] = useState<CashMovement[]>([]);
+  const [creditPayments, setCreditPayments] = useState<CreditPayment[]>([]);
   const [settings, setSettings] = useState<StoreSettings>(DEFAULT_SETTINGS);
   const [ticketModalSale, setTicketModalSale] = useState<Sale | null>(null);
 
   const refreshStore = useCallback(async () => {
-    const snap = await loadStoreSnapshot();
+    const [snap, credit] = await Promise.all([loadStoreSnapshot(), loadCreditPayments()]);
+    setCreditPayments(credit);
     setProducts(snap.products);
     setSales(snap.sales);
     setCashMovements(snap.cashMovements);
@@ -123,6 +129,11 @@ export default function App() {
     await refreshStore();
   };
 
+  const handleAddCreditPayment = async (saleId: string, amount: number, note: string) => {
+    await addCreditPayment(saleId, amount, note);
+    await refreshStore();
+  };
+
   const handleAddCashMovement = async (
     type: CashMovementType,
     amount: number,
@@ -160,6 +171,7 @@ export default function App() {
     badge?: number;
   }[] = [
     { id: 'pos', label: 'Vender', icon: 'storefront-outline' },
+    { id: 'credits', label: 'Fiados', icon: 'people-outline' },
     {
       id: 'inventory',
       label: 'Inventario',
@@ -247,6 +259,13 @@ export default function App() {
                 onAdjustStock={handleAdjustStock}
                 onDeleteProduct={handleDeleteProduct}
               />
+            ) : activeTab === 'credits' ? (
+              <CreditsScreen
+                sales={sales}
+                payments={creditPayments}
+                settings={settings}
+                onAddPayment={handleAddCreditPayment}
+              />
             ) : activeTab === 'reports' ? (
               <ReportsScreen
                 sales={sales}
@@ -267,6 +286,7 @@ export default function App() {
                 products={products}
                 sales={sales}
                 cashMovements={cashMovements}
+                creditPayments={creditPayments}
                 onSaveSettings={handleSaveSettings}
                 onRestoreBackup={handleRestoreBackup}
                 onResetDemo={handleResetDemo}
