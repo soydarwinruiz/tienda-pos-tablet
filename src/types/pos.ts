@@ -1,4 +1,4 @@
-export type PaymentMethod = 'cash' | 'card' | 'transfer';
+export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'credit';
 
 export type SaleStatus = 'completed' | 'voided';
 
@@ -68,6 +68,14 @@ export interface Sale {
   items: SaleItem[];
 }
 
+export interface CreditPayment {
+  id: string;
+  saleId: string;
+  amount: number;
+  note: string;
+  createdAt: string;
+}
+
 export interface CashMovement {
   id: string;
   type: CashMovementType;
@@ -108,4 +116,5 @@ export interface BackupPayload {
   products: Product[];
   sales: Sale[];
   cashMovements: CashMovement[];
+  creditPayments?: CreditPayment[];
 }

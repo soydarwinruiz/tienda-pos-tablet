@@ -1,6 +1,7 @@
 import { categoryList } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
 import React, { useMemo, useState } from 'react';
+import { loadStockMovements, StockMovement } from '../db/posRepository';
 import {
   Alert,
   FlatList,
@@ -28,6 +29,7 @@ interface InventoryScreenProps {
   settings: StoreSettings;
   onSaveProduct: (input: ProductInput) => Promise<void>;
   onAdjustStock: (productId: string, value: number, mode: 'delta' | 'set') => Promise<void>;
+  onReceiveSupplierStock: (productId: string, quantity: number, supplier: string, unitCost: number) => Promise<void>;
   onDeleteProduct: (productId: string) => Promise<void>;
 }
 
@@ -38,6 +40,7 @@ export function InventoryScreen({
   settings,
   onSaveProduct,
   onAdjustStock,
+  onReceiveSupplierStock,
   onDeleteProduct,
 }: InventoryScreenProps) {
   const [search, setSearch] = useState('');
@@ -48,6 +51,43 @@ export function InventoryScreen({
   const [scannerOpen, setScannerOpen] = useState(false);
   const [stockModalProduct, setStockModalProduct] = useState<Product | null>(null);
   const [stockInputValue, setStockInputValue] = useState('');
+  const [historyVisible, setHistoryVisible] = useState(false);
+  const [movements, setMovements] = useState<StockMovement[]>([]);
+  const [historyBusy, setHistoryBusy] = useState(false);
+  const [receivingProduct, setReceivingProduct] = useState<Product | null>(null);
+  const [supplierName, setSupplierName] = useState('');
+  const [receivedQuantity, setReceivedQuantity] = useState('');
+  const [receivedCost, setReceivedCost] = useState('');
+  const [receiving, setReceiving] = useState(false);
+  const submitReceiving = async () => {
+    if (!receivingProduct || receiving) return;
+    const qty = Number(receivedQuantity.trim().replace(',', '.'));
+    const cost = Number(receivedCost.trim().replace(',', '.'));
+    if (!supplierName.trim() || !receivedQuantity.trim() || !receivedCost.trim() ||
+        !Number.isFinite(qty) || qty <= 0 || !Number.isFinite(cost) || cost < 0) {
+      Alert.alert('Datos inválidos', 'Indica proveedor, cantidad positiva y costo válido.');
+      return;
+    }
+    try {
+      setReceiving(true);
+      await onReceiveSupplierStock(receivingProduct.id, qty, supplierName, cost);
+      setReceivingProduct(null);
+      setSupplierName('');
+      setReceivedQuantity('');
+      setReceivedCost('');
+    } catch (error) {
+      Alert.alert('No se pudo registrar la entrada', error instanceof Error ? error.message : 'Error desconocido.');
+    } finally { setReceiving(false); }
+  };
+  const showHistory = async () => {
+    setHistoryBusy(true);
+    try {
+      setMovements(await loadStockMovements(200));
+      setHistoryVisible(true);
+    } catch (error) {
+      Alert.alert('Error de historial', error instanceof Error ? error.message : 'No se pudo cargar.');
+    } finally { setHistoryBusy(false); }
+  };
 
   const c = settings.currencySymbol;
 
@@ -190,6 +230,10 @@ export function InventoryScreen({
           </Text>
         </View>
         <View style={styles.headerActions}>
+          <Pressable onPress={() => void showHistory()} disabled={historyBusy} style={styles.secondaryBtn}>
+            <Ionicons name="time-outline" size={18} color={COLORS.text} />
+            <Text style={styles.secondaryBtnText}>Movimientos</Text>
+          </Pressable>
           <Pressable onPress={() => void handleImportCsv()} style={styles.secondaryBtn}>
             <Ionicons name="cloud-upload-outline" size={18} color={COLORS.text} />
             <Text style={styles.secondaryBtnText}>Importar CSV</Text>
@@ -416,6 +460,13 @@ export function InventoryScreen({
                   </Pressable>
                 </View>
 
+                <Pressable onPress={() => {
+                  setReceivingProduct(item);
+                  setReceivedCost(String(item.costPrice));
+                  setReceivedQuantity('');
+                }} style={styles.iconBtn} accessibilityLabel={`Entrada de proveedor para ${item.name}`}>
+                  <Ionicons name="download-outline" size={20} color={COLORS.success} />
+                </Pressable>
                 <Pressable
                   onPress={() => {
                     setEditingProduct(item);
@@ -444,6 +495,51 @@ export function InventoryScreen({
         onSave={onSaveProduct}
       />
 
+      <Modal visible={receivingProduct !== null} transparent animationType="fade" onRequestClose={() => setReceivingProduct(null)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.stockModalCard, { padding: 18, gap: 12 }]}>
+            <Text style={styles.modalTitle}>Entrada de mercancía</Text>
+            <Text style={styles.modalSub}>{receivingProduct?.name}</Text>
+            <TextInput style={styles.modalInput} placeholder="Nombre del proveedor" value={supplierName} onChangeText={setSupplierName} />
+            <TextInput style={styles.modalInput} placeholder="Cantidad recibida" keyboardType="decimal-pad" value={receivedQuantity} onChangeText={setReceivedQuantity} />
+            <TextInput style={styles.modalInput} placeholder="Costo unitario" keyboardType="decimal-pad" value={receivedCost} onChangeText={setReceivedCost} />
+            <Text style={styles.modalSub}>La entrada aumenta existencias y actualiza el costo del producto. El proveedor queda en el historial.</Text>
+            <View style={styles.modalActions}>
+              <Pressable onPress={() => setReceivingProduct(null)} style={styles.secondaryBtn}>
+                <Text style={styles.secondaryBtnText}>Cancelar</Text>
+              </Pressable>
+              <Pressable disabled={receiving} onPress={() => void submitReceiving()} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>{receiving ? 'Guardando...' : 'Registrar entrada'}</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={historyVisible} transparent animationType="fade" onRequestClose={() => setHistoryVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.stockModalCard, { maxHeight: '85%', padding: 18, gap: 10 }]}>
+            <Text style={styles.modalTitle}>Movimientos de inventario</Text>
+            <Text style={styles.modalSub}>Últimos 200 movimientos desde la instalación de esta versión.</Text>
+            <ScrollView>
+              {movements.length === 0 ? <Text style={styles.modalSub}>Sin movimientos registrados.</Text> :
+                movements.map(m => (
+                  <View key={m.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
+                    <Text style={{ fontWeight: '700', color: COLORS.text }}>{m.productName}</Text>
+                    <Text style={{ color: COLORS.textMuted }}>
+                      {m.delta > 0 ? '+' : ''}{m.delta} · Quedan {m.stockAfter} · {m.type === 'sale' ? 'Venta' : m.type === 'void' ? 'Anulación' : m.type === 'purchase' ? 'Proveedor' : 'Ajuste'}
+                    </Text>
+                    <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>
+                      {new Date(m.createdAt).toLocaleString('es-CO')} {m.reference ? `· ${m.reference}` : ''}
+                    </Text>
+                  </View>
+                ))}
+            </ScrollView>
+            <Pressable onPress={() => setHistoryVisible(false)} style={styles.primaryBtn}>
+              <Text style={styles.primaryBtnText}>Cerrar</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
       <BarcodeScannerModal
         visible={scannerOpen}
         title="Buscar producto por código"
@@ -475,7 +571,7 @@ export function InventoryScreen({
               style={styles.modalInput}
               value={stockInputValue}
               onChangeText={setStockInputValue}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
               autoFocus
             />
             <View style={styles.quickAddRow}>

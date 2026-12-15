@@ -222,6 +222,7 @@ export function buildPeriodReport(
     cash: { count: 0, total: 0 },
     card: { count: 0, total: 0 },
     transfer: { count: 0, total: 0 },
+    credit: { count: 0, total: 0 },
   };
 
   const productMap = new Map<string, TopProductSummary>();
@@ -318,5 +319,7 @@ export function paymentMethodLabel(method: PaymentMethod): string {
       return 'Tarjeta';
     case 'transfer':
       return 'Transferencia';
+    case 'credit':
+      return 'Fiado';
   }
 }

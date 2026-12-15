@@ -277,7 +277,7 @@ export function ReportsScreen({
             <Ionicons name="wallet-outline" size={20} color={COLORS.primary} />
             <Text style={styles.panelTitle}>Por método de pago</Text>
           </View>
-          {(['cash', 'card', 'transfer'] as const).map((method) => {
+          {(['cash', 'card', 'transfer', 'credit'] as const).map((method) => {
             const info = report.byPaymentMethod[method];
             return (
               <View key={method} style={styles.cashRow}>

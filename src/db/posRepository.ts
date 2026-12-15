@@ -6,6 +6,7 @@ import {
   BackupPayload,
   CartItem,
   CashMovement,
+  CreditPayment,
   CashMovementType,
   PaymentMethod,
   Product,
@@ -27,6 +28,46 @@ import { buildSeedProducts } from './seedData';
 const SETTINGS_KEY = 'tienda_pos_settings_v1';
 const WEB_STATE_KEY = 'tienda_pos_web_db_v1';
 const SEEDED_FLAG_KEY = 'tienda_pos_seeded_v1';
+const STOCK_AUDIT_WEB_KEY = 'tienda_pos_stock_audit_v1';
+const CREDIT_WEB_KEY = 'tienda_pos_credit_payments_v1';
+
+export type StockMovementType = 'adjustment' | 'sale' | 'void' | 'purchase';
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  delta: number;
+  stockAfter: number;
+  type: StockMovementType;
+  reference: string;
+  createdAt: string;
+}
+
+async function appendWebStockMovements(movements: StockMovement[]): Promise<void> {
+  if (!movements.length) return;
+  const previous = await AsyncStorage.getItem(STOCK_AUDIT_WEB_KEY);
+  const parsed = previous ? JSON.parse(previous) as StockMovement[] : [];
+  await AsyncStorage.setItem(STOCK_AUDIT_WEB_KEY, JSON.stringify([...movements, ...parsed].slice(0, 2000)));
+}
+
+export async function loadStockMovements(limit = 150): Promise<StockMovement[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
+  if (Platform.OS === 'web') {
+    const raw = await AsyncStorage.getItem(STOCK_AUDIT_WEB_KEY);
+    return raw ? (JSON.parse(raw) as StockMovement[]).slice(0, safeLimit) : [];
+  }
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string; product_id: string; product_name: string; delta: number;
+    stock_after: number; type: StockMovementType; reference: string; created_at: string;
+  }>('SELECT * FROM stock_movements ORDER BY created_at DESC LIMIT ?', safeLimit);
+  return rows.map(row => ({
+    id: row.id, productId: row.product_id, productName: row.product_name,
+    delta: Number(row.delta), stockAfter: Number(row.stock_after),
+    type: row.type, reference: row.reference, createdAt: row.created_at,
+  }));
+}
+
 
 export interface StoreSnapshot {
   products: Product[];
@@ -154,6 +195,25 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           subtotal REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
+        CREATE TABLE IF NOT EXISTS stock_movements (
+          id TEXT PRIMARY KEY NOT NULL,
+          product_id TEXT NOT NULL,
+          product_name TEXT NOT NULL,
+          delta REAL NOT NULL,
+          stock_after REAL NOT NULL,
+          type TEXT NOT NULL,
+          reference TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_movements_time ON stock_movements(created_at DESC);
+        CREATE TABLE IF NOT EXISTS credit_payments (
+          id TEXT PRIMARY KEY NOT NULL,
+          sale_id TEXT NOT NULL,
+          amount REAL NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_credit_payments_sale ON credit_payments(sale_id);
         CREATE TABLE IF NOT EXISTS cash_movements (
           id TEXT PRIMARY KEY NOT NULL,
           type TEXT NOT NULL,
@@ -430,13 +490,19 @@ export async function adjustProductStock(
   value: number,
   mode: 'delta' | 'set'
 ): Promise<number> {
+  if (!Number.isFinite(value) || Math.abs(value) > 1000000000) {
+    throw new Error('Cantidad de inventario inválida.');
+  }
   const nowIso = new Date().toISOString();
+  const normalized = (n: number) => Math.round(n * 1000) / 1000;
 
   if (Platform.OS === 'web') {
     const snap = await readWebSnapshot();
     const target = snap.products.find((p) => p.id === productId);
     if (!target) throw new Error('Producto no encontrado.');
-    const nextStock = Math.max(0, Math.round((mode === 'delta' ? target.stock + value : value) * 1000) / 1000);
+    const original = target.stock;
+    const nextStock = normalized(mode === 'delta' ? original + value : value);
+    if (nextStock < 0) throw new Error('El ajuste dejaría existencias negativas.');
     target.stock = nextStock;
     target.updatedAt = nowIso;
     await writeWebSnapshot({
@@ -444,23 +510,87 @@ export async function adjustProductStock(
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    if (nextStock !== original) {
+      await appendWebStockMovements([{
+        id: createId('stk'), productId, productName: target.name,
+        delta: normalized(nextStock - original), stockAfter: nextStock,
+        type: 'adjustment', reference: mode === 'set' ? 'Conteo físico' : 'Ajuste manual',
+        createdAt: nowIso,
+      }]).catch(() => {});
+    }
     return nextStock;
   }
 
   const db = await getDb();
-  const row = await db.getFirstAsync<{ stock: number }>(
-    'SELECT stock FROM products WHERE id = ?',
-    productId
-  );
-  if (!row) throw new Error('Producto no encontrado.');
-  const nextStock = Math.max(0, Math.round((mode === 'delta' ? Number(row.stock) + value : value) * 1000) / 1000);
-  await db.runAsync(
-    'UPDATE products SET stock = ?, updated_at = ? WHERE id = ?',
-    nextStock,
-    nowIso,
-    productId
-  );
+  let nextStock = 0;
+  await db.withExclusiveTransactionAsync(async txn => {
+    const row = await txn.getFirstAsync<{stock: number; name: string}>(
+      'SELECT stock, name FROM products WHERE id = ?', productId
+    );
+    if (!row) throw new Error('Producto no encontrado.');
+    const original = Number(row.stock);
+    nextStock = normalized(mode === 'delta' ? original + value : value);
+    if (nextStock < 0) throw new Error('El ajuste dejaría existencias negativas.');
+    if (nextStock === original) return;
+    await txn.runAsync('UPDATE products SET stock = ?, updated_at = ? WHERE id = ?',
+      nextStock, nowIso, productId);
+    await txn.runAsync(
+      'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      createId('stk'), productId, row.name, normalized(nextStock - original),
+      nextStock, 'adjustment', mode === 'set' ? 'Conteo físico' : 'Ajuste manual', nowIso
+    );
+  });
   return nextStock;
+}
+
+/**
+ * Registra entrada de mercancía de un proveedor y el nuevo stock en una única transacción SQLite.
+ * El proveedor se guarda como referencia del movimiento, sin crear un directorio de proveedores.
+ */
+export async function receiveSupplierStock(
+  productId: string, quantity: number, supplier: string, unitCost: number
+): Promise<void> {
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1e9 ||
+      !Number.isFinite(unitCost) || unitCost < 0 || unitCost > 1e12 ||
+      !supplier.trim()) {
+    throw new Error('Proveedor, cantidad y costo deben ser válidos.');
+  }
+  const safeQty = Math.round(quantity * 1000) / 1000;
+  if (safeQty <= 0) throw new Error('Cantidad demasiado pequeña.');
+  const cost = roundMoney(unitCost);
+  const now = new Date().toISOString();
+  const reference = supplier.trim();
+  if (Platform.OS === 'web') {
+    const snap = await readWebSnapshot();
+    const product = snap.products.find(p => p.id === productId);
+    if (!product) throw new Error('Producto no encontrado.');
+    product.stock = Math.round((product.stock + safeQty) * 1000) / 1000;
+    product.costPrice = cost;
+    product.updatedAt = now;
+    await writeWebSnapshot({products: snap.products, sales: snap.sales, cashMovements: snap.cashMovements});
+    await appendWebStockMovements([{
+      id: createId('stk'), productId, productName: product.name,
+      delta: safeQty, stockAfter: product.stock, type: 'purchase',
+      reference, createdAt: now,
+    }]).catch(() => {});
+    return;
+  }
+  const db = await getDb();
+  await db.withExclusiveTransactionAsync(async txn => {
+    const product = await txn.getFirstAsync<{stock:number; name:string}>(
+      'SELECT stock, name FROM products WHERE id = ?', productId
+    );
+    if (!product) throw new Error('Producto no encontrado.');
+    const nextStock = Math.round((Number(product.stock) + safeQty) * 1000) / 1000;
+    await txn.runAsync(
+      'UPDATE products SET stock = ?, cost_price = ?, updated_at = ? WHERE id = ?',
+      nextStock, cost, now, productId
+    );
+    await txn.runAsync(
+      'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      createId('stk'), productId, product.name, safeQty, nextStock, 'purchase', reference, now
+    );
+  });
 }
 
 export async function deleteProduct(productId: string): Promise<void> {
@@ -494,10 +624,23 @@ export async function recordSale(
     settings.taxIncluded
   );
 
-  const effectivePaid =
-    input.paymentMethod === 'cash' ? input.amountPaid : totals.total;
+  if (input.paymentMethod === 'credit' && !input.customerName?.trim()) {
+    throw new Error('Las ventas fiadas requieren un nombre de cliente.');
+  }
+  const ids = new Set<string>();
+  for (const item of input.items) {
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0 ||
+        !Number.isFinite(item.unitPrice) || item.unitPrice < 0 ||
+        !Number.isFinite(item.discountPercent) || item.discountPercent < 0 ||
+        item.discountPercent > 100 || ids.has(item.productId)) {
+      throw new Error('Los artículos del carrito contienen cantidades o precios inválidos.');
+    }
+    ids.add(item.productId);
+  }
+  const effectivePaid = input.paymentMethod === 'cash' ? input.amountPaid
+    : input.paymentMethod === 'credit' ? 0 : totals.total;
   const paymentCheck = calculateChange(totals.total, effectivePaid);
-  if (!paymentCheck.isSufficient) {
+  if (input.paymentMethod !== 'credit' && !paymentCheck.isSufficient) {
     throw new Error('El monto pagado es menor al total de la venta.');
   }
 
@@ -562,6 +705,12 @@ export async function recordSale(
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    await appendWebStockMovements(input.items.map(item => {
+      const prod = snap.products.find(p => p.id === item.productId)!;
+      return { id: createId('stk'), productId: item.productId, productName: prod.name,
+        delta: -item.quantity, stockAfter: prod.stock, type: 'sale' as const,
+        reference: ticketNumber, createdAt: nowIso };
+    })).catch(() => {});
     const updatedSettings = await saveSettings({
       ...settings,
       nextTicketSeq: settings.nextTicketSeq + 1,
@@ -627,9 +776,13 @@ export async function recordSale(
 
       await txn.runAsync(
         'UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?',
-        si.quantity,
-        nowIso,
-        si.productId
+        si.quantity, nowIso, si.productId
+      );
+      const updated = await txn.getFirstAsync<{stock: number}>('SELECT stock FROM products WHERE id = ?', si.productId);
+      await txn.runAsync(
+        'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        createId('stk'), si.productId, si.productName, -si.quantity,
+        Number(updated?.stock ?? 0), 'sale', ticketNumber, nowIso
       );
     }
   });
@@ -649,6 +802,9 @@ export async function voidSale(saleId: string): Promise<void> {
     const sale = snap.sales.find((s) => s.id === saleId);
     if (!sale) throw new Error('Venta no encontrada.');
     if (sale.status === 'voided') return;
+    if (sale.paymentMethod === 'credit' && (await loadCreditPayments()).some(p => p.saleId === saleId)) {
+      throw new Error('Esta venta ya tiene abonos. No se puede anular sin conciliar los pagos.');
+    }
     sale.status = 'voided';
     for (const item of sale.items) {
       const prod = snap.products.find((p) => p.id === item.productId);
@@ -662,17 +818,31 @@ export async function voidSale(saleId: string): Promise<void> {
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    await appendWebStockMovements(sale.items.flatMap(item => {
+      const prod = snap.products.find(p => p.id === item.productId);
+      return prod ? [{
+        id: createId('stk'), productId: item.productId, productName: prod.name,
+        delta: item.quantity, stockAfter: prod.stock, type: 'void' as const,
+        reference: sale.ticketNumber, createdAt: nowIso,
+      }] : [];
+    })).catch(() => {});
     return;
   }
 
   const db = await getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
-    const sale = await txn.getFirstAsync<{ status: string }>(
-      'SELECT status FROM sales WHERE id = ?',
+    const sale = await txn.getFirstAsync<{ status: string; ticket_number: string }>(
+      'SELECT status, ticket_number FROM sales WHERE id = ?',
       saleId
     );
     if (!sale) throw new Error('Venta no encontrada.');
     if (sale.status === 'voided') return;
+    const credited = await txn.getFirstAsync<{num: number}>(
+      'SELECT COUNT(*) AS num FROM credit_payments WHERE sale_id = ?', saleId
+    );
+    if ((credited?.num ?? 0) > 0) {
+      throw new Error('Esta venta ya tiene abonos. No se puede anular sin conciliar los pagos.');
+    }
 
     const items = await txn.getAllAsync<{ product_id: string; quantity: number }>(
       'SELECT product_id, quantity FROM sale_items WHERE sale_id = ?',
@@ -684,12 +854,84 @@ export async function voidSale(saleId: string): Promise<void> {
     for (const item of items) {
       await txn.runAsync(
         'UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?',
-        Number(item.quantity),
-        nowIso,
-        item.product_id
+        Number(item.quantity), nowIso, item.product_id
       );
+      const product = await txn.getFirstAsync<{stock: number; name: string}>('SELECT stock, name FROM products WHERE id = ?', item.product_id);
+      if (product) {
+        await txn.runAsync(
+          'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          createId('stk'), item.product_id, product.name, Number(item.quantity),
+          Number(product.stock), 'void', sale.ticket_number, nowIso
+        );
+      }
     }
   });
+}
+
+export async function loadCreditPayments(): Promise<CreditPayment[]> {
+  if (Platform.OS === 'web') {
+    const raw = await AsyncStorage.getItem(CREDIT_WEB_KEY);
+    return raw ? JSON.parse(raw) as CreditPayment[] : [];
+  }
+  const db = await getDb();
+  const rows = await db.getAllAsync<{id:string; sale_id:string; amount:number; note:string; created_at:string}>(
+    'SELECT * FROM credit_payments ORDER BY created_at DESC'
+  );
+  return rows.map(row => ({
+    id: row.id, saleId: row.sale_id, amount: Number(row.amount),
+    note: row.note, createdAt: row.created_at,
+  }));
+}
+
+export async function addCreditPayment(
+  saleId: string, amount: number, note = ''
+): Promise<CreditPayment> {
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000) {
+    throw new Error('El abono debe ser un valor positivo y válido.');
+  }
+  const payment: CreditPayment = {
+    id: createId('abono'), saleId, amount: roundMoney(amount),
+    note: note.trim(), createdAt: new Date().toISOString(),
+  };
+  if (payment.amount <= 0) throw new Error('El abono es demasiado pequeño.');
+  const cash: CashMovement = {
+    id: createId('cash'), type: 'in', amount: payment.amount,
+    reason: 'Abono de fiado ' + saleId, createdAt: payment.createdAt,
+  };
+  if (Platform.OS === 'web') {
+    const snap = await readWebSnapshot();
+    const sale = snap.sales.find(s => s.id === saleId && s.status === 'completed' && s.paymentMethod === 'credit');
+    if (!sale) throw new Error('Venta fiada no encontrada.');
+    const previous = await loadCreditPayments();
+    const paid = roundMoney(previous.filter(p => p.saleId === saleId).reduce((sum, p) => sum + p.amount, 0));
+    if (payment.amount > roundMoney(sale.total - paid)) throw new Error('El abono supera el saldo pendiente.');
+    await AsyncStorage.setItem(CREDIT_WEB_KEY, JSON.stringify([payment, ...previous]));
+    snap.cashMovements.unshift(cash);
+    await writeWebSnapshot({
+      products: snap.products, sales: snap.sales, cashMovements: snap.cashMovements,
+    });
+    return payment;
+  }
+  const db = await getDb();
+  await db.withExclusiveTransactionAsync(async txn => {
+    const sale = await txn.getFirstAsync<{total:number; payment_method:string; status:string}>(
+      'SELECT total, payment_method, status FROM sales WHERE id = ?', saleId
+    );
+    if (!sale || sale.status !== 'completed' || sale.payment_method !== 'credit') {
+      throw new Error('Venta fiada no encontrada.');
+    }
+    const previous = await txn.getFirstAsync<{paid:number}>(
+      'SELECT COALESCE(SUM(amount), 0) AS paid FROM credit_payments WHERE sale_id = ?', saleId
+    );
+    if (payment.amount > roundMoney(Number(sale.total) - Number(previous?.paid ?? 0))) {
+      throw new Error('El abono supera el saldo pendiente.');
+    }
+    await txn.runAsync('INSERT INTO credit_payments (id, sale_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?)',
+      payment.id, payment.saleId, payment.amount, payment.note, payment.createdAt);
+    await txn.runAsync('INSERT INTO cash_movements (id, type, amount, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+      cash.id, cash.type, cash.amount, cash.reason, cash.createdAt);
+  });
+  return payment;
 }
 
 export async function addCashMovement(
@@ -739,6 +981,8 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
       sales: payload.sales,
       cashMovements: payload.cashMovements,
     });
+    await AsyncStorage.setItem(CREDIT_WEB_KEY, JSON.stringify(payload.creditPayments ?? []));
+    await AsyncStorage.setItem(STOCK_AUDIT_WEB_KEY, '[]');
     return {
       products: payload.products,
       sales: payload.sales,
@@ -749,7 +993,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
 
   const db = await getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
-    await txn.execAsync('DELETE FROM sale_items; DELETE FROM sales; DELETE FROM products; DELETE FROM cash_movements;');
+    await txn.execAsync('DELETE FROM credit_payments; DELETE FROM sale_items; DELETE FROM sales; DELETE FROM products; DELETE FROM cash_movements; DELETE FROM stock_movements;');
 
     for (const p of payload.products) {
       await txn.runAsync(
@@ -811,6 +1055,10 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
       }
     }
 
+    for (const credit of payload.creditPayments ?? []) {
+      await txn.runAsync('INSERT INTO credit_payments (id, sale_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?)',
+        credit.id, credit.saleId, credit.amount, credit.note, credit.createdAt);
+    }
     for (const m of payload.cashMovements) {
       await txn.runAsync(
         'INSERT INTO cash_movements (id, type, amount, reason, created_at) VALUES (?, ?, ?, ?, ?)',
