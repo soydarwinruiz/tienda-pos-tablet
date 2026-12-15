@@ -31,7 +31,7 @@ const SEEDED_FLAG_KEY = 'tienda_pos_seeded_v1';
 const STOCK_AUDIT_WEB_KEY = 'tienda_pos_stock_audit_v1';
 const CREDIT_WEB_KEY = 'tienda_pos_credit_payments_v1';
 
-export type StockMovementType = 'adjustment' | 'sale' | 'void';
+export type StockMovementType = 'adjustment' | 'sale' | 'void' | 'purchase';
 export interface StockMovement {
   id: string;
   productId: string;
@@ -543,6 +543,56 @@ export async function adjustProductStock(
   return nextStock;
 }
 
+/**
+ * Registra entrada de mercancía de un proveedor y el nuevo stock en una única transacción SQLite.
+ * El proveedor se guarda como referencia del movimiento, sin crear un directorio de proveedores.
+ */
+export async function receiveSupplierStock(
+  productId: string, quantity: number, supplier: string, unitCost: number
+): Promise<void> {
+  if (!Number.isFinite(quantity) || quantity <= 0 || quantity > 1e9 ||
+      !Number.isFinite(unitCost) || unitCost < 0 || unitCost > 1e12 ||
+      !supplier.trim()) {
+    throw new Error('Proveedor, cantidad y costo deben ser válidos.');
+  }
+  const safeQty = Math.round(quantity * 1000) / 1000;
+  if (safeQty <= 0) throw new Error('Cantidad demasiado pequeña.');
+  const cost = roundMoney(unitCost);
+  const now = new Date().toISOString();
+  const reference = supplier.trim();
+  if (Platform.OS === 'web') {
+    const snap = await readWebSnapshot();
+    const product = snap.products.find(p => p.id === productId);
+    if (!product) throw new Error('Producto no encontrado.');
+    product.stock = Math.round((product.stock + safeQty) * 1000) / 1000;
+    product.costPrice = cost;
+    product.updatedAt = now;
+    await writeWebSnapshot({products: snap.products, sales: snap.sales, cashMovements: snap.cashMovements});
+    await appendWebStockMovements([{
+      id: createId('stk'), productId, productName: product.name,
+      delta: safeQty, stockAfter: product.stock, type: 'purchase',
+      reference, createdAt: now,
+    }]).catch(() => {});
+    return;
+  }
+  const db = await getDb();
+  await db.withExclusiveTransactionAsync(async txn => {
+    const product = await txn.getFirstAsync<{stock:number; name:string}>(
+      'SELECT stock, name FROM products WHERE id = ?', productId
+    );
+    if (!product) throw new Error('Producto no encontrado.');
+    const nextStock = Math.round((Number(product.stock) + safeQty) * 1000) / 1000;
+    await txn.runAsync(
+      'UPDATE products SET stock = ?, cost_price = ?, updated_at = ? WHERE id = ?',
+      nextStock, cost, now, productId
+    );
+    await txn.runAsync(
+      'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      createId('stk'), productId, product.name, safeQty, nextStock, 'purchase', reference, now
+    );
+  });
+}
+
 export async function deleteProduct(productId: string): Promise<void> {
   if (Platform.OS === 'web') {
     const snap = await readWebSnapshot();
@@ -932,6 +982,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
       cashMovements: payload.cashMovements,
     });
     await AsyncStorage.setItem(CREDIT_WEB_KEY, JSON.stringify(payload.creditPayments ?? []));
+    await AsyncStorage.setItem(STOCK_AUDIT_WEB_KEY, '[]');
     return {
       products: payload.products,
       sales: payload.sales,
