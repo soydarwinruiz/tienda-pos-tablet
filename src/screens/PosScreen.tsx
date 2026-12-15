@@ -4,6 +4,7 @@ import {
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   ScrollView,
@@ -48,6 +49,8 @@ export function PosScreen({
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [quantityEditor, setQuantityEditor] = useState<{ productId: string; name: string; availableStock: number; mode: 'add' | 'set' } | null>(null);
+  const [quantityText, setQuantityText] = useState('1');
   const [globalDiscount, setGlobalDiscount] = useState(0);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash');
   const [cashReceivedText, setCashReceivedText] = useState('');
@@ -113,7 +116,7 @@ export function PosScreen({
     [cart]
   );
 
-  const addProductToCart = (product: Product) => {
+  const addProductToCart = (product: Product, amount = 1) => {
     if (product.stock <= 0) {
       Alert.alert('Sin existencias', `"${product.name}" tiene stock 0.`);
       return;
@@ -122,7 +125,7 @@ export function PosScreen({
     setCart((prev) => {
       const existing = prev.find((i) => i.productId === product.id);
       if (existing) {
-        if (existing.quantity + 1 > product.stock) {
+        if (existing.quantity + amount > product.stock) {
           Alert.alert(
             'Stock máximo alcanzado',
             `Solo hay ${product.stock} ${product.unit} disponibles de "${product.name}".`
@@ -131,7 +134,7 @@ export function PosScreen({
         }
         return prev.map((i) =>
           i.productId === product.id
-            ? { ...i, quantity: i.quantity + 1, availableStock: product.stock }
+            ? { ...i, quantity: i.quantity + amount, availableStock: product.stock }
             : i
         );
       }
@@ -145,13 +148,13 @@ export function PosScreen({
           unit: product.unit,
           unitPrice: product.salePrice,
           costPrice: product.costPrice,
-          quantity: 1,
+          quantity: amount,
           discountPercent: 0,
           availableStock: product.stock,
         },
       ];
     });
-    showFeedback(`+1 ${product.name}`);
+    showFeedback(`+${amount} ${product.name}`);
   };
 
   const handleBarcodeLookup = (rawCode: string) => {
@@ -188,6 +191,45 @@ export function PosScreen({
         })
         .filter((x): x is CartItem => x !== null)
     );
+  };
+
+  const openQuantityEditor = (productId: string, name: string, availableStock: number, mode: 'add' | 'set', currentQuantity = 1) => {
+    setQuantityEditor({ productId, name, availableStock, mode });
+    setQuantityText(String(mode === 'set' ? currentQuantity : 1));
+  };
+
+  const confirmQuantity = () => {
+    if (!quantityEditor) return;
+    const raw = quantityText.trim();
+    const amount = Number(raw);
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1) {
+      Alert.alert('Cantidad inválida', 'Escribe un número entero mayor que cero.');
+      return;
+    }
+    if (quantityEditor.mode === 'add') {
+      const product = products.find((p) => p.id === quantityEditor.productId);
+      if (!product) {
+        Alert.alert('Producto no disponible', 'Este producto ya no aparece en el catálogo.');
+        return;
+      }
+      const alreadyInCart = cart.find((i) => i.productId === product.id)?.quantity ?? 0;
+      if (amount + alreadyInCart > product.stock) {
+        Alert.alert('Stock insuficiente', `Puedes agregar máximo ${Math.max(0, product.stock - alreadyInCart)} unidades más.`);
+        return;
+      }
+      addProductToCart(product, amount);
+    } else {
+      if (amount > quantityEditor.availableStock) {
+        Alert.alert('Stock insuficiente', `Disponible máximo: ${quantityEditor.availableStock}.`);
+        return;
+      }
+      setCart((prev) => prev.map((item) => item.productId === quantityEditor.productId ? { ...item, quantity: amount } : item));
+    }
+    setQuantityEditor(null);
+  };
+
+  const removeCartItem = (productId: string) => {
+    setCart((prev) => prev.filter((item) => item.productId !== productId));
   };
 
   const cycleLineDiscount = (productId: string) => {
@@ -341,6 +383,8 @@ export function PosScreen({
           return (
             <Pressable
               onPress={() => addProductToCart(item)}
+              onLongPress={() => openQuantityEditor(item.id, item.name, item.stock, 'add')}
+              disabled={outOfStock}
               style={({ pressed }) => [
                 styles.productCard,
                 outOfStock && styles.productCardDisabled,
@@ -382,11 +426,16 @@ export function PosScreen({
 
               <View style={styles.productBottomRow}>
                 <Text style={styles.productPrice}>{formatCurrency(item.salePrice, c)}</Text>
-                {item.barcode ? (
-                  <Text style={styles.productBarcode} numberOfLines={1}>
-                    {item.barcode.slice(-6)}
-                  </Text>
-                ) : null}
+                <Pressable
+                  onPress={() => openQuantityEditor(item.id, item.name, item.stock, 'add')}
+                  disabled={outOfStock}
+                  style={styles.catalogQuantityBtn}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Elegir cantidad de ${item.name}`}
+                >
+                  <Ionicons name="keypad-outline" size={16} color={COLORS.primary} />
+                  <Text style={styles.catalogQuantityText}>Cantidad</Text>
+                </Pressable>
               </View>
             </Pressable>
           );
@@ -433,23 +482,42 @@ export function PosScreen({
               </View>
             </View>
 
-            <View style={styles.qtyStepper}>
+            <View style={styles.cartControlsRow}>
+              <View style={styles.qtyStepper}>
+                <Pressable
+                  onPress={() => updateCartQuantity(item.productId, -1)}
+                  style={styles.qtyBtn}
+                  accessibilityLabel={`Reducir cantidad de ${item.name}`}
+                >
+                  <Ionicons name="remove" size={18} color={COLORS.text} />
+                </Pressable>
+                <Pressable
+                  onPress={() => openQuantityEditor(item.productId, item.name, item.availableStock, 'set', item.quantity)}
+                  style={styles.qtyEditable}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Editar cantidad de ${item.name}`}
+                >
+                  <Text style={styles.qtyText}>{item.quantity}</Text>
+                  <Ionicons name="pencil-outline" size={12} color={COLORS.primary} />
+                </Pressable>
+                <Pressable
+                  onPress={() => updateCartQuantity(item.productId, 1)}
+                  style={styles.qtyBtn}
+                  accessibilityLabel={`Aumentar cantidad de ${item.name}`}
+                >
+                  <Ionicons name="add" size={18} color={COLORS.text} />
+                </Pressable>
+              </View>
+              <Text style={styles.cartLineTotal}>{formatCurrency(line.net, c)}</Text>
               <Pressable
-                onPress={() => updateCartQuantity(item.productId, -1)}
-                style={styles.qtyBtn}
+                onPress={() => removeCartItem(item.productId)}
+                style={styles.removeItemBtn}
+                accessibilityRole="button"
+                accessibilityLabel={`Eliminar ${item.name} del carrito`}
               >
-                <Ionicons name="remove" size={18} color={COLORS.text} />
-              </Pressable>
-              <Text style={styles.qtyText}>{item.quantity}</Text>
-              <Pressable
-                onPress={() => updateCartQuantity(item.productId, 1)}
-                style={styles.qtyBtn}
-              >
-                <Ionicons name="add" size={18} color={COLORS.text} />
+                <Ionicons name="trash-outline" size={20} color={COLORS.danger} />
               </Pressable>
             </View>
-
-            <Text style={styles.cartLineTotal}>{formatCurrency(line.net, c)}</Text>
           </View>
         );
       })
@@ -701,6 +769,43 @@ export function PosScreen({
         )}
       </View>
 
+      <Modal
+        visible={quantityEditor !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setQuantityEditor(null)}
+      >
+        <View style={styles.quantityOverlay}>
+          <View style={styles.quantityDialog}>
+            <Text style={styles.quantityDialogTitle}>
+              {quantityEditor?.mode === 'add' ? 'Agregar cantidad' : 'Modificar cantidad'}
+            </Text>
+            <Text style={styles.quantityDialogProduct}>{quantityEditor?.name}</Text>
+            <Text style={styles.quantityDialogHint}>
+              {quantityEditor?.mode === 'add'
+                ? `Existencias totales: ${quantityEditor?.availableStock ?? 0}`
+                : `Máximo disponible: ${quantityEditor?.availableStock ?? 0}`}
+            </Text>
+            <TextInput
+              style={styles.quantityInput}
+              value={quantityText}
+              onChangeText={setQuantityText}
+              keyboardType="number-pad"
+              selectTextOnFocus
+              maxLength={8}
+              accessibilityLabel="Cantidad de unidades"
+            />
+            <View style={styles.quantityDialogActions}>
+              <Pressable onPress={() => setQuantityEditor(null)} style={styles.quantityCancelBtn}>
+                <Text style={styles.quantityCancelText}>Cancelar</Text>
+              </Pressable>
+              <Pressable onPress={confirmQuantity} style={styles.quantityConfirmBtn}>
+                <Text style={styles.quantityConfirmText}>Confirmar</Text>
+              </Pressable>
+            </View>
+          </View>
+        </View>
+      </Modal>
       <BarcodeScannerModal
         visible={scannerOpen}
         title="Escanear producto para venta"
@@ -969,8 +1074,8 @@ const styles = StyleSheet.create({
   },
   cartItem: {
     justifyContent: 'space-between',
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'column',
+    alignItems: 'flex-start',
     gap: 8,
     backgroundColor: COLORS.bg,
     padding: 10,
@@ -1008,6 +1113,107 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
     color: COLORS.textMuted,
+  },
+  cartControlsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    width: '100%',
+    gap: 8,
+  },
+  qtyEditable: {
+    minWidth: 50,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    borderWidth: 1,
+    borderColor: COLORS.primary,
+    borderRadius: 8,
+    backgroundColor: COLORS.surface,
+  },
+  removeItemBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: COLORS.dangerLight,
+  },
+  catalogQuantityBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 8,
+    borderRadius: 8,
+    backgroundColor: COLORS.primaryLight,
+  },
+  catalogQuantityText: {
+    color: COLORS.primary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  quantityOverlay: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+    backgroundColor: 'rgba(0,0,0,0.5)',
+  },
+  quantityDialog: {
+    width: '100%',
+    maxWidth: 400,
+    backgroundColor: COLORS.surface,
+    borderRadius: RADII.md,
+    padding: 20,
+    gap: 12,
+  },
+  quantityDialogTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    color: COLORS.text,
+  },
+  quantityDialogProduct: {
+    fontSize: 16,
+    fontWeight: '700',
+    color: COLORS.text,
+  },
+  quantityDialogHint: {
+    color: COLORS.textMuted,
+  },
+  quantityInput: {
+    borderWidth: 1,
+    borderColor: COLORS.border,
+    borderRadius: 8,
+    padding: 12,
+    fontSize: 22,
+    color: COLORS.text,
+    textAlign: 'center',
+  },
+  quantityDialogActions: {
+    flexDirection: 'row',
+    gap: 10,
+    justifyContent: 'flex-end',
+  },
+  quantityCancelBtn: {
+    padding: 12,
+  },
+  quantityCancelText: {
+    color: COLORS.textMuted,
+    fontWeight: '700',
+  },
+  quantityConfirmBtn: {
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    backgroundColor: COLORS.primary,
+    borderRadius: 8,
+  },
+  quantityConfirmText: {
+    color: COLORS.white,
+    fontWeight: '800',
   },
   qtyStepper: {
     flexDirection: 'row',
