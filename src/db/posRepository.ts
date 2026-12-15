@@ -506,7 +506,7 @@ export async function adjustProductStock(
         delta: normalized(nextStock - original), stockAfter: nextStock,
         type: 'adjustment', reference: mode === 'set' ? 'Conteo físico' : 'Ajuste manual',
         createdAt: nowIso,
-      }]);
+      }]).catch(() => {});
     }
     return nextStock;
   }
@@ -637,7 +637,7 @@ export async function recordSale(
       return { id: createId('stk'), productId: item.productId, productName: prod.name,
         delta: -item.quantity, stockAfter: prod.stock, type: 'sale' as const,
         reference: ticketNumber, createdAt: nowIso };
-    }));
+    })).catch(() => {});
     const updatedSettings = await saveSettings({
       ...settings,
       nextTicketSeq: settings.nextTicketSeq + 1,
@@ -749,7 +749,7 @@ export async function voidSale(saleId: string): Promise<void> {
         delta: item.quantity, stockAfter: prod.stock, type: 'void' as const,
         reference: sale.ticketNumber, createdAt: nowIso,
       }] : [];
-    }));
+    })).catch(() => {});
     return;
   }
 
