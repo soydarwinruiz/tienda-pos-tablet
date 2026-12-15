@@ -17,6 +17,7 @@ import {
   addCashMovement,
   addCreditPayment,
   loadCreditPayments,
+  receiveSupplierStock,
   adjustProductStock,
   clearAllData,
   deleteProduct,
@@ -103,6 +104,11 @@ export default function App() {
     mode: 'delta' | 'set'
   ) => {
     await adjustProductStock(productId, value, mode);
+    await refreshStore();
+  };
+
+  const handleReceiveSupplierStock = async (productId: string, quantity: number, supplier: string, unitCost: number) => {
+    await receiveSupplierStock(productId, quantity, supplier, unitCost);
     await refreshStore();
   };
 
@@ -257,6 +263,7 @@ export default function App() {
                 settings={settings}
                 onSaveProduct={handleSaveProduct}
                 onAdjustStock={handleAdjustStock}
+                onReceiveSupplierStock={handleReceiveSupplierStock}
                 onDeleteProduct={handleDeleteProduct}
               />
             ) : activeTab === 'credits' ? (
