@@ -15,7 +15,7 @@ import {
 } from 'react-native';
 import { UpdateCard } from '../components/UpdateCard';
 import { COLORS, RADII } from '../theme';
-import { BackupPayload, CashMovement, Product, Sale, StoreSettings } from '../types/pos';
+import { BackupPayload, CashMovement, CreditPayment, Product, Sale, StoreSettings } from '../types/pos';
 import { exportTextFile, pickJsonBackupFile } from '../utils/deviceExport';
 import { buildBackupPayload, parseBackupPayload } from '../utils/exportFormats';
 
@@ -25,6 +25,7 @@ interface SettingsScreenProps {
   products: Product[];
   sales: Sale[];
   cashMovements: CashMovement[];
+  creditPayments: CreditPayment[];
   onSaveSettings: (next: StoreSettings) => Promise<void>;
   onRestoreBackup: (payload: BackupPayload) => Promise<void>;
   onResetDemo: () => Promise<void>;
@@ -39,6 +40,7 @@ export function SettingsScreen({
   products,
   sales,
   cashMovements,
+  creditPayments,
   onSaveSettings,
   onRestoreBackup,
   onResetDemo,
@@ -77,7 +79,7 @@ export function SettingsScreen({
 
   const handleExportBackup = async () => {
     try {
-      const payload = buildBackupPayload(products, sales, cashMovements, settings);
+      const payload = buildBackupPayload(products, sales, cashMovements, settings, creditPayments);
       const dateTag = new Date().toISOString().slice(0, 10);
       await exportTextFile(
         `respaldo_tienda_${dateTag}.json`,
