@@ -75,6 +75,22 @@ export function ReportsScreen({
     [sales, period]
   );
 
+  const dailyTotals = useMemo(() => {
+    const byDay = new Map<string, number>();
+    for (const sale of periodSales) {
+      if (sale.status !== 'completed') continue;
+      const day = sale.createdAt.slice(0, 10);
+      byDay.set(day, (byDay.get(day) ?? 0) + sale.total);
+    }
+    return [...byDay].sort(([a], [b]) => a.localeCompare(b)).slice(-14);
+  }, [periodSales]);
+  const maxDaily = Math.max(1, ...dailyTotals.map(([, total]) => total));
+  const lastClose = useMemo(() =>
+    cashMovements.filter(m => m.type === 'close' && isInPeriod(m.createdAt, 'today'))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0],
+    [cashMovements]
+  );
+
   const handleExportSalesCsv = async () => {
     try {
       const csv = salesToCsv(periodSales);
@@ -96,7 +112,7 @@ export function ReportsScreen({
   const handleSaveCashMovement = async () => {
     if (!cashModalType) return;
     const parsed = parseFloat(cashAmount.replace(',', '.'));
-    if (Number.isNaN(parsed) || parsed <= 0) {
+    if (!Number.isFinite(parsed) || parsed < 0 || (cashModalType !== 'close' && parsed === 0)) {
       Alert.alert('Monto inválido', 'Ingresa una cantidad mayor a 0.');
       return;
     }
@@ -219,6 +235,12 @@ export function ReportsScreen({
               >
                 <Text style={[styles.miniBtnText, { color: COLORS.danger }]}>- Retiro</Text>
               </Pressable>
+              <Pressable
+                onPress={() => setCashModalType('close')}
+                style={[styles.miniBtn, { backgroundColor: COLORS.dangerLight }]}
+              >
+                <Text style={[styles.miniBtnText, { color: COLORS.danger }]}>Arqueo / Contar</Text>
+              </Pressable>
             </View>
           </View>
 
@@ -287,6 +309,17 @@ export function ReportsScreen({
       </View>
 
       <View style={styles.panelCard}>
+        <Text style={styles.panelTitle}>Ventas diarias</Text>
+        {dailyTotals.map(([day, total]) => (
+          <View key={day} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 8 }}>
+            <Text style={{ color: COLORS.textMuted, width: 55 }}>{day.slice(5)}</Text>
+            <View style={{ flex: 1, height: 14, backgroundColor: COLORS.surfaceAlt, borderRadius: 4 }}>
+              <View style={{ height: 14, width: `${100 * total / maxDaily}%`, backgroundColor: COLORS.primary, borderRadius: 4 }} />
+            </View>
+            <Text style={{ color: COLORS.text }}>{formatCurrency(total, c)}</Text>
+          </View>
+        ))}
+        {lastClose ? <Text style={styles.emptySmall}>Último arqueo de hoy: {formatCurrency(lastClose.amount, c)} · diferencia frente al esperado actual: {formatCurrency(lastClose.amount - report.cashBalance.expectedCash, c)}</Text> : null}
         <Text style={styles.panelTitle}>Historial de tickets ({periodSales.length})</Text>
         {periodSales.length === 0 ? (
           <Text style={styles.emptySmall}>Aún no hay ventas registradas en este periodo.</Text>
@@ -356,10 +389,12 @@ export function ReportsScreen({
             <Text style={styles.modalTitle}>
               {cashModalType === 'out'
                 ? 'Registrar retiro de caja'
+                : cashModalType === 'close'
+                ? 'Arqueo: efectivo contado'
                 : 'Registrar fondo / ingreso de efectivo'}
             </Text>
 
-            {cashModalType !== 'out' ? (
+            {cashModalType !== 'out' && cashModalType !== 'close' ? (
               <View style={styles.typeToggleRow}>
                 <Pressable
                   onPress={() => setCashModalType('open')}
@@ -401,7 +436,7 @@ export function ReportsScreen({
               value={cashAmount}
               onChangeText={setCashAmount}
               keyboardType="decimal-pad"
-              placeholder={`Monto (${c})`}
+              placeholder={cashModalType === 'close' ? `Efectivo contado (${c})` : `Monto (${c})`}
               autoFocus
             />
             <TextInput

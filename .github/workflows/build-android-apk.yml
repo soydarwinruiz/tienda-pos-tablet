@@ -2,8 +2,12 @@ name: Compilar APK Android
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/mejoras-integrales-pos]
   workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-apk:

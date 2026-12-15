@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   Alert,
   FlatList,
@@ -40,6 +41,11 @@ interface PosScreenProps {
 }
 
 const DISCOUNT_PRESETS = [0, 5, 10, 15, 20];
+const CART_DRAFT_KEY = 'tiendapos.cart.v2';
+const FAVORITES_KEY = 'tiendapos.favorites.v1';
+const SAVED_CARTS_KEY = 'tiendapos.saved_carts.v1';
+type PendingCart = { id: string; name: string; createdAt: string; items: CartItem[] };
+
 
 export function PosScreen({
   products,
@@ -49,6 +55,12 @@ export function PosScreen({
   const [search, setSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [draftReady, setDraftReady] = useState(false);
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
+  const [pendingCarts, setPendingCarts] = useState<PendingCart[]>([]);
+  const [pendingName, setPendingName] = useState('');
+  const [pendingVisible, setPendingVisible] = useState(false);
   const [quantityEditor, setQuantityEditor] = useState<{ productId: string; name: string; availableStock: number; mode: 'add' | 'set' } | null>(null);
   const [quantityText, setQuantityText] = useState('1');
   const [globalDiscount, setGlobalDiscount] = useState(0);
@@ -70,6 +82,87 @@ export function PosScreen({
     feedbackTimerRef.current = setTimeout(() => setFeedbackMsg(null), 2400);
   };
 
+  useEffect(() => {
+    let live = true;
+    void Promise.all([
+      AsyncStorage.getItem(CART_DRAFT_KEY),
+      AsyncStorage.getItem(FAVORITES_KEY),
+      AsyncStorage.getItem(SAVED_CARTS_KEY),
+    ]).then(([draft, fav, saved]) => {
+      if (!live) return;
+      try {
+        if (draft) {
+          const restored = JSON.parse(draft) as CartItem[];
+          if (Array.isArray(restored)) setCart(restored.filter(i => i && typeof i.productId === 'string' && Number.isFinite(i.quantity) && i.quantity > 0));
+        }
+        if (fav) {
+          const parsed = JSON.parse(fav) as string[];
+          if (Array.isArray(parsed)) setFavorites(parsed.filter(x => typeof x === 'string'));
+        }
+        if (saved) {
+          const parsed = JSON.parse(saved) as PendingCart[];
+          if (Array.isArray(parsed)) setPendingCarts(parsed.filter(x => x && Array.isArray(x.items) && typeof x.id === 'string'));
+        }
+      } catch {
+        Alert.alert('Aviso', 'No se pudo recuperar una venta pendiente; revisa los respaldos.');
+      }
+    }).catch(() => Alert.alert('Almacenamiento', 'No se pudo cargar el carrito guardado.')).finally(() => {
+      if (live) setDraftReady(true);
+    });
+    return () => { live = false; };
+  }, []);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    void AsyncStorage.setItem(CART_DRAFT_KEY, JSON.stringify(cart)).catch(() =>
+      Alert.alert('Almacenamiento', 'No se pudo guardar el carrito pendiente.')
+    );
+  }, [cart, draftReady]);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    void AsyncStorage.setItem(FAVORITES_KEY, JSON.stringify(favorites)).catch(() => {});
+  }, [favorites, draftReady]);
+
+  useEffect(() => {
+    if (!draftReady) return;
+    void AsyncStorage.setItem(SAVED_CARTS_KEY, JSON.stringify(pendingCarts)).catch(() => {});
+  }, [pendingCarts, draftReady]);
+
+  const toggleFavorite = (id: string) => setFavorites(prev => prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]);
+
+  const savePending = () => {
+    if (!cart.length) return;
+    const saved: PendingCart = {
+      id: String(Date.now()),
+      name: pendingName.trim() || `Venta pendiente ${new Date().toLocaleString('es-CO')}`,
+      createdAt: new Date().toISOString(),
+      items: cart,
+    };
+    setPendingCarts(prev => [saved, ...prev]);
+    setCart([]);
+    setPendingName('');
+    setPendingVisible(false);
+    showFeedback('Venta guardada como pendiente');
+  };
+
+  const restorePending = (saved: PendingCart) => {
+    if (cart.length) {
+      Alert.alert('Carrito actual', 'Vacía o guarda el carrito actual antes de recuperar otra venta.');
+      return;
+    }
+    const validItems = saved.items.flatMap(item => {
+      const p = products.find(x => x.id === item.productId && x.active);
+      if (!p || p.stock <= 0) return [];
+      return [{ ...item, quantity: Math.min(item.quantity, p.stock), availableStock: p.stock }];
+    });
+    setCart(validItems);
+    setPendingCarts(prev => prev.filter(x => x.id !== saved.id));
+    setPendingVisible(false);
+    setMobilePane('cart');
+    if (validItems.length < saved.items.length) Alert.alert('Stock actualizado', 'Algunos artículos ya no están disponibles.');
+  };
+
   const activeProducts = useMemo(() => products.filter((p) => p.active), [products]);
 
   const categories = useMemo(() => {
@@ -82,6 +175,7 @@ export function PosScreen({
     const q = search.trim().toLowerCase();
     return activeProducts.filter((p) => {
       if (selectedCategory !== 'Todos' && p.category !== selectedCategory) return false;
+      if (favoritesOnly && !favorites.includes(p.id)) return false;
       if (!q) return true;
       return (
         p.name.toLowerCase().includes(q) ||
@@ -89,7 +183,7 @@ export function PosScreen({
         p.category.toLowerCase().includes(q)
       );
     });
-  }, [activeProducts, selectedCategory, search]);
+  }, [activeProducts, selectedCategory, search, favoritesOnly, favorites]);
 
   const totals = useMemo(
     () =>
@@ -201,9 +295,9 @@ export function PosScreen({
   const confirmQuantity = () => {
     if (!quantityEditor) return;
     const raw = quantityText.trim();
-    const amount = Number(raw);
-    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1) {
-      Alert.alert('Cantidad inválida', 'Escribe un número entero mayor que cero.');
+    const amount = Number(raw.replace(',', '.'));
+    if (!/^\d+([.,]\d{1,3})?$/.test(raw) || !Number.isFinite(amount) || amount <= 0) {
+      Alert.alert('Cantidad inválida', 'Escribe una cantidad mayor que cero, con máximo tres decimales.');
       return;
     }
     if (quantityEditor.mode === 'add') {
@@ -364,7 +458,7 @@ export function PosScreen({
     <View style={styles.catalogPane}>
       <FlatList
         keyboardShouldPersistTaps="handled"
-        ListHeaderComponent={filters}
+        ListHeaderComponent={<View><Pressable onPress={() => setFavoritesOnly(v => !v)} style={styles.favoritesFilter}><Ionicons name={favoritesOnly ? 'star' : 'star-outline'} size={18} color={COLORS.primary}/><Text style={styles.favoriteFilterText}>{favoritesOnly ? 'Ver todo el catálogo' : 'Solo favoritos'}</Text></Pressable>{filters}</View>}
         key={`grid-${numColumns}`}
         data={filteredProducts}
         keyExtractor={(item) => item.id}
@@ -392,6 +486,13 @@ export function PosScreen({
               ]}
             >
               <View style={styles.productTopRow}>
+                <Pressable
+                  onPress={(event) => { event.stopPropagation(); toggleFavorite(item.id); }}
+                  accessibilityLabel={favorites.includes(item.id) ? 'Quitar de favoritos' : 'Agregar a favoritos'}
+                  style={styles.favoriteBtn}
+                >
+                  <Ionicons name={favorites.includes(item.id) ? 'star' : 'star-outline'} size={21} color={favorites.includes(item.id) ? COLORS.warning : COLORS.textMuted} />
+                </Pressable>
                 <Text style={styles.productCat} numberOfLines={1}>
                   {item.category}
                 </Text>
@@ -427,7 +528,7 @@ export function PosScreen({
               <View style={styles.productBottomRow}>
                 <Text style={styles.productPrice}>{formatCurrency(item.salePrice, c)}</Text>
                 <Pressable
-                  onPress={() => openQuantityEditor(item.id, item.name, item.stock, 'add')}
+                  onPress={(event) => { event.stopPropagation(); openQuantityEditor(item.id, item.name, item.stock, 'add'); }}
                   disabled={outOfStock}
                   style={styles.catalogQuantityBtn}
                   accessibilityRole="button"
@@ -698,6 +799,17 @@ export function PosScreen({
             <Text style={styles.cartTitle}>Ticket actual ({totalUnitsInCart})</Text>
           </View>
           {cart.length > 0 ? (
+            <Pressable onPress={() => setPendingVisible(true)} style={styles.clearBtn}>
+              <Ionicons name="bookmark-outline" size={16} color={COLORS.primary} />
+              <Text style={styles.favoriteFilterText}>Guardar</Text>
+            </Pressable>
+          ) : null}
+          {pendingCarts.length > 0 ? (
+            <Pressable onPress={() => setPendingVisible(true)} style={styles.clearBtn}>
+              <Text style={styles.favoriteFilterText}>Pendientes ({pendingCarts.length})</Text>
+            </Pressable>
+          ) : null}
+          {cart.length > 0 ? (
             <Pressable onPress={handleClearCart} style={styles.clearBtn}>
               <Ionicons name="trash-outline" size={16} color={COLORS.danger} />
               <Text style={styles.clearBtnText}>Vaciar</Text>
@@ -790,7 +902,7 @@ export function PosScreen({
               style={styles.quantityInput}
               value={quantityText}
               onChangeText={setQuantityText}
-              keyboardType="number-pad"
+              keyboardType="decimal-pad"
               selectTextOnFocus
               maxLength={8}
               accessibilityLabel="Cantidad de unidades"
@@ -803,6 +915,34 @@ export function PosScreen({
                 <Text style={styles.quantityConfirmText}>Confirmar</Text>
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+      <Modal visible={pendingVisible} transparent animationType="fade" onRequestClose={() => setPendingVisible(false)}>
+        <View style={styles.quantityOverlay}>
+          <View style={styles.quantityDialog}>
+            <Text style={styles.quantityDialogTitle}>Ventas pendientes</Text>
+            {cart.length > 0 ? (
+              <>
+                <TextInput style={styles.quantityInput} placeholder="Nombre o referencia (opcional)" value={pendingName} onChangeText={setPendingName}/>
+                <Pressable style={styles.quantityConfirmBtn} onPress={savePending}><Text style={styles.quantityConfirmText}>Guardar carrito actual</Text></Pressable>
+              </>
+            ) : null}
+            <ScrollView style={{ maxHeight: 300 }}>
+              {pendingCarts.map(p => (
+                <View key={p.id} style={styles.pendingRow}>
+                  <Pressable style={{ flex: 1, paddingVertical: 10 }} onPress={() => restorePending(p)}>
+                    <Text style={{ color: COLORS.text, fontWeight: '700' }}>{p.name}</Text>
+                    <Text style={{ color: COLORS.textMuted }}>{p.items.length} artículos · Recuperar</Text>
+                  </Pressable>
+                  <Pressable accessibilityLabel="Eliminar venta pendiente" onPress={() => Alert.alert('Eliminar pendiente', p.name, [
+                    { text: 'Cancelar', style: 'cancel' },
+                    { text: 'Eliminar', style: 'destructive', onPress: () => setPendingCarts(prev => prev.filter(x => x.id !== p.id)) },
+                  ])} style={styles.removeItemBtn}><Ionicons name="trash-outline" size={18} color={COLORS.danger}/></Pressable>
+                </View>
+              ))}
+            </ScrollView>
+            <Pressable onPress={() => setPendingVisible(false)} style={styles.quantityCancelBtn}><Text style={styles.quantityCancelText}>Cerrar</Text></Pressable>
           </View>
         </View>
       </Modal>
@@ -1214,6 +1354,31 @@ const styles = StyleSheet.create({
   quantityConfirmText: {
     color: COLORS.white,
     fontWeight: '800',
+  },
+  favoriteBtn: {
+    minWidth: 32,
+    minHeight: 36,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  favoritesFilter: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  favoriteFilterText: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: COLORS.primary,
+  },
+  pendingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: COLORS.border,
+    gap: 10,
   },
   qtyStepper: {
     flexDirection: 'row',

@@ -86,8 +86,8 @@ function ProductFormModalContent({
         unit: unit.trim() || 'pza',
         costPrice: Math.max(0, parsedCost),
         salePrice: Math.max(0, parsedSale),
-        stock: Math.max(0, parseInt(stock, 10) || 0),
-        minStock: Math.max(0, parseInt(minStock, 10) || 0),
+        stock: Math.max(0, parseFloat(stock.replace(',', '.')) || 0),
+        minStock: Math.max(0, parseFloat(minStock.replace(',', '.')) || 0),
         active,
       });
       onClose();
@@ -232,7 +232,7 @@ function ProductFormModalContent({
                   style={styles.input}
                   value={stock}
                   onChangeText={setStock}
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
                   placeholder="0"
                 />
               </View>
@@ -242,7 +242,7 @@ function ProductFormModalContent({
                   style={styles.input}
                   value={minStock}
                   onChangeText={setMinStock}
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
                   placeholder="5"
                 />
               </View>

@@ -82,3 +82,16 @@ export async function pickJsonBackupFile(): Promise<string | null> {
   const file = new File(asset.uri);
   return file.text();
 }
+
+/** Selecciona y lee un CSV de inventario sin sustituir la base de datos. */
+export async function pickInventoryCsvFile(): Promise<string | null> {
+  const result = await DocumentPicker.getDocumentAsync({
+    type: ['text/csv', 'text/plain', 'application/vnd.ms-excel', '*/*'],
+    copyToCacheDirectory: true,
+    multiple: false,
+  });
+  if (result.canceled || !result.assets?.length) return null;
+  const uri = result.assets[0].uri;
+  if (Platform.OS === 'web') return (await fetch(uri)).text();
+  return new File(uri).text();
+}
