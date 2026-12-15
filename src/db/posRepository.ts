@@ -6,6 +6,7 @@ import {
   BackupPayload,
   CartItem,
   CashMovement,
+  CreditPayment,
   CashMovementType,
   PaymentMethod,
   Product,
@@ -28,6 +29,7 @@ const SETTINGS_KEY = 'tienda_pos_settings_v1';
 const WEB_STATE_KEY = 'tienda_pos_web_db_v1';
 const SEEDED_FLAG_KEY = 'tienda_pos_seeded_v1';
 const STOCK_AUDIT_WEB_KEY = 'tienda_pos_stock_audit_v1';
+const CREDIT_WEB_KEY = 'tienda_pos_credit_payments_v1';
 
 export type StockMovementType = 'adjustment' | 'sale' | 'void';
 export interface StockMovement {
@@ -204,6 +206,14 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           created_at TEXT NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_stock_movements_time ON stock_movements(created_at DESC);
+        CREATE TABLE IF NOT EXISTS credit_payments (
+          id TEXT PRIMARY KEY NOT NULL,
+          sale_id TEXT NOT NULL,
+          amount REAL NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_credit_payments_sale ON credit_payments(sale_id);
         CREATE TABLE IF NOT EXISTS cash_movements (
           id TEXT PRIMARY KEY NOT NULL,
           type TEXT NOT NULL,
@@ -564,10 +574,23 @@ export async function recordSale(
     settings.taxIncluded
   );
 
-  const effectivePaid =
-    input.paymentMethod === 'cash' ? input.amountPaid : totals.total;
+  if (input.paymentMethod === 'credit' && !input.customerName?.trim()) {
+    throw new Error('Las ventas fiadas requieren un nombre de cliente.');
+  }
+  const ids = new Set<string>();
+  for (const item of input.items) {
+    if (!Number.isFinite(item.quantity) || item.quantity <= 0 ||
+        !Number.isFinite(item.unitPrice) || item.unitPrice < 0 ||
+        !Number.isFinite(item.discountPercent) || item.discountPercent < 0 ||
+        item.discountPercent > 100 || ids.has(item.productId)) {
+      throw new Error('Los artículos del carrito contienen cantidades o precios inválidos.');
+    }
+    ids.add(item.productId);
+  }
+  const effectivePaid = input.paymentMethod === 'cash' ? input.amountPaid
+    : input.paymentMethod === 'credit' ? 0 : totals.total;
   const paymentCheck = calculateChange(totals.total, effectivePaid);
-  if (!paymentCheck.isSufficient) {
+  if (input.paymentMethod !== 'credit' && !paymentCheck.isSufficient) {
     throw new Error('El monto pagado es menor al total de la venta.');
   }
 
@@ -729,6 +752,9 @@ export async function voidSale(saleId: string): Promise<void> {
     const sale = snap.sales.find((s) => s.id === saleId);
     if (!sale) throw new Error('Venta no encontrada.');
     if (sale.status === 'voided') return;
+    if (sale.paymentMethod === 'credit' && (await loadCreditPayments()).some(p => p.saleId === saleId)) {
+      throw new Error('Esta venta ya tiene abonos. No se puede anular sin conciliar los pagos.');
+    }
     sale.status = 'voided';
     for (const item of sale.items) {
       const prod = snap.products.find((p) => p.id === item.productId);
@@ -761,6 +787,12 @@ export async function voidSale(saleId: string): Promise<void> {
     );
     if (!sale) throw new Error('Venta no encontrada.');
     if (sale.status === 'voided') return;
+    const credited = await txn.getFirstAsync<{num: number}>(
+      'SELECT COUNT(*) AS num FROM credit_payments WHERE sale_id = ?', saleId
+    );
+    if ((credited?.num ?? 0) > 0) {
+      throw new Error('Esta venta ya tiene abonos. No se puede anular sin conciliar los pagos.');
+    }
 
     const items = await txn.getAllAsync<{ product_id: string; quantity: number }>(
       'SELECT product_id, quantity FROM sale_items WHERE sale_id = ?',
@@ -784,6 +816,72 @@ export async function voidSale(saleId: string): Promise<void> {
       }
     }
   });
+}
+
+export async function loadCreditPayments(): Promise<CreditPayment[]> {
+  if (Platform.OS === 'web') {
+    const raw = await AsyncStorage.getItem(CREDIT_WEB_KEY);
+    return raw ? JSON.parse(raw) as CreditPayment[] : [];
+  }
+  const db = await getDb();
+  const rows = await db.getAllAsync<{id:string; sale_id:string; amount:number; note:string; created_at:string}>(
+    'SELECT * FROM credit_payments ORDER BY created_at DESC'
+  );
+  return rows.map(row => ({
+    id: row.id, saleId: row.sale_id, amount: Number(row.amount),
+    note: row.note, createdAt: row.created_at,
+  }));
+}
+
+export async function addCreditPayment(
+  saleId: string, amount: number, note = ''
+): Promise<CreditPayment> {
+  if (!Number.isFinite(amount) || amount <= 0 || amount > 1000000000) {
+    throw new Error('El abono debe ser un valor positivo y válido.');
+  }
+  const payment: CreditPayment = {
+    id: createId('abono'), saleId, amount: roundMoney(amount),
+    note: note.trim(), createdAt: new Date().toISOString(),
+  };
+  if (payment.amount <= 0) throw new Error('El abono es demasiado pequeño.');
+  const cash: CashMovement = {
+    id: createId('cash'), type: 'in', amount: payment.amount,
+    reason: 'Abono de fiado ' + saleId, createdAt: payment.createdAt,
+  };
+  if (Platform.OS === 'web') {
+    const snap = await readWebSnapshot();
+    const sale = snap.sales.find(s => s.id === saleId && s.status === 'completed' && s.paymentMethod === 'credit');
+    if (!sale) throw new Error('Venta fiada no encontrada.');
+    const previous = await loadCreditPayments();
+    const paid = roundMoney(previous.filter(p => p.saleId === saleId).reduce((sum, p) => sum + p.amount, 0));
+    if (payment.amount > roundMoney(sale.total - paid)) throw new Error('El abono supera el saldo pendiente.');
+    await AsyncStorage.setItem(CREDIT_WEB_KEY, JSON.stringify([payment, ...previous]));
+    snap.cashMovements.unshift(cash);
+    await writeWebSnapshot({
+      products: snap.products, sales: snap.sales, cashMovements: snap.cashMovements,
+    });
+    return payment;
+  }
+  const db = await getDb();
+  await db.withExclusiveTransactionAsync(async txn => {
+    const sale = await txn.getFirstAsync<{total:number; payment_method:string; status:string}>(
+      'SELECT total, payment_method, status FROM sales WHERE id = ?', saleId
+    );
+    if (!sale || sale.status !== 'completed' || sale.payment_method !== 'credit') {
+      throw new Error('Venta fiada no encontrada.');
+    }
+    const previous = await txn.getFirstAsync<{paid:number}>(
+      'SELECT COALESCE(SUM(amount), 0) AS paid FROM credit_payments WHERE sale_id = ?', saleId
+    );
+    if (payment.amount > roundMoney(Number(sale.total) - Number(previous?.paid ?? 0))) {
+      throw new Error('El abono supera el saldo pendiente.');
+    }
+    await txn.runAsync('INSERT INTO credit_payments (id, sale_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?)',
+      payment.id, payment.saleId, payment.amount, payment.note, payment.createdAt);
+    await txn.runAsync('INSERT INTO cash_movements (id, type, amount, reason, created_at) VALUES (?, ?, ?, ?, ?)',
+      cash.id, cash.type, cash.amount, cash.reason, cash.createdAt);
+  });
+  return payment;
 }
 
 export async function addCashMovement(
@@ -833,6 +931,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
       sales: payload.sales,
       cashMovements: payload.cashMovements,
     });
+    await AsyncStorage.setItem(CREDIT_WEB_KEY, JSON.stringify(payload.creditPayments ?? []));
     return {
       products: payload.products,
       sales: payload.sales,
@@ -843,7 +942,7 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
 
   const db = await getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
-    await txn.execAsync('DELETE FROM sale_items; DELETE FROM sales; DELETE FROM products; DELETE FROM cash_movements;');
+    await txn.execAsync('DELETE FROM credit_payments; DELETE FROM sale_items; DELETE FROM sales; DELETE FROM products; DELETE FROM cash_movements; DELETE FROM stock_movements;');
 
     for (const p of payload.products) {
       await txn.runAsync(
@@ -905,6 +1004,10 @@ export async function restoreBackup(payload: BackupPayload): Promise<StoreSnapsh
       }
     }
 
+    for (const credit of payload.creditPayments ?? []) {
+      await txn.runAsync('INSERT INTO credit_payments (id, sale_id, amount, note, created_at) VALUES (?, ?, ?, ?, ?)',
+        credit.id, credit.saleId, credit.amount, credit.note, credit.createdAt);
+    }
     for (const m of payload.cashMovements) {
       await txn.runAsync(
         'INSERT INTO cash_movements (id, type, amount, reason, created_at) VALUES (?, ?, ?, ?, ?)',
