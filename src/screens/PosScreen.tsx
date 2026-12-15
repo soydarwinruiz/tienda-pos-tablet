@@ -202,7 +202,7 @@ export function PosScreen({
     if (!quantityEditor) return;
     const raw = quantityText.trim();
     const amount = Number(raw);
-    if (!/^\\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1) {
+    if (!/^\d+$/.test(raw) || !Number.isSafeInteger(amount) || amount < 1) {
       Alert.alert('Cantidad inválida', 'Escribe un número entero mayor que cero.');
       return;
     }
