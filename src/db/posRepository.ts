@@ -27,6 +27,45 @@ import { buildSeedProducts } from './seedData';
 const SETTINGS_KEY = 'tienda_pos_settings_v1';
 const WEB_STATE_KEY = 'tienda_pos_web_db_v1';
 const SEEDED_FLAG_KEY = 'tienda_pos_seeded_v1';
+const STOCK_AUDIT_WEB_KEY = 'tienda_pos_stock_audit_v1';
+
+export type StockMovementType = 'adjustment' | 'sale' | 'void';
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  delta: number;
+  stockAfter: number;
+  type: StockMovementType;
+  reference: string;
+  createdAt: string;
+}
+
+async function appendWebStockMovements(movements: StockMovement[]): Promise<void> {
+  if (!movements.length) return;
+  const previous = await AsyncStorage.getItem(STOCK_AUDIT_WEB_KEY);
+  const parsed = previous ? JSON.parse(previous) as StockMovement[] : [];
+  await AsyncStorage.setItem(STOCK_AUDIT_WEB_KEY, JSON.stringify([...movements, ...parsed].slice(0, 2000)));
+}
+
+export async function loadStockMovements(limit = 150): Promise<StockMovement[]> {
+  const safeLimit = Math.max(1, Math.min(1000, Math.floor(limit)));
+  if (Platform.OS === 'web') {
+    const raw = await AsyncStorage.getItem(STOCK_AUDIT_WEB_KEY);
+    return raw ? (JSON.parse(raw) as StockMovement[]).slice(0, safeLimit) : [];
+  }
+  const db = await getDb();
+  const rows = await db.getAllAsync<{
+    id: string; product_id: string; product_name: string; delta: number;
+    stock_after: number; type: StockMovementType; reference: string; created_at: string;
+  }>('SELECT * FROM stock_movements ORDER BY created_at DESC LIMIT ?', safeLimit);
+  return rows.map(row => ({
+    id: row.id, productId: row.product_id, productName: row.product_name,
+    delta: Number(row.delta), stockAfter: Number(row.stock_after),
+    type: row.type, reference: row.reference, createdAt: row.created_at,
+  }));
+}
+
 
 export interface StoreSnapshot {
   products: Product[];
@@ -154,6 +193,17 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           subtotal REAL NOT NULL
         );
         CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
+        CREATE TABLE IF NOT EXISTS stock_movements (
+          id TEXT PRIMARY KEY NOT NULL,
+          product_id TEXT NOT NULL,
+          product_name TEXT NOT NULL,
+          delta REAL NOT NULL,
+          stock_after REAL NOT NULL,
+          type TEXT NOT NULL,
+          reference TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_stock_movements_time ON stock_movements(created_at DESC);
         CREATE TABLE IF NOT EXISTS cash_movements (
           id TEXT PRIMARY KEY NOT NULL,
           type TEXT NOT NULL,
@@ -430,13 +480,19 @@ export async function adjustProductStock(
   value: number,
   mode: 'delta' | 'set'
 ): Promise<number> {
+  if (!Number.isFinite(value) || Math.abs(value) > 1000000000) {
+    throw new Error('Cantidad de inventario inválida.');
+  }
   const nowIso = new Date().toISOString();
+  const normalized = (n: number) => Math.round(n * 1000) / 1000;
 
   if (Platform.OS === 'web') {
     const snap = await readWebSnapshot();
     const target = snap.products.find((p) => p.id === productId);
     if (!target) throw new Error('Producto no encontrado.');
-    const nextStock = Math.max(0, Math.round((mode === 'delta' ? target.stock + value : value) * 1000) / 1000);
+    const original = target.stock;
+    const nextStock = normalized(mode === 'delta' ? original + value : value);
+    if (nextStock < 0) throw new Error('El ajuste dejaría existencias negativas.');
     target.stock = nextStock;
     target.updatedAt = nowIso;
     await writeWebSnapshot({
@@ -444,22 +500,36 @@ export async function adjustProductStock(
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    if (nextStock !== original) {
+      await appendWebStockMovements([{
+        id: createId('stk'), productId, productName: target.name,
+        delta: normalized(nextStock - original), stockAfter: nextStock,
+        type: 'adjustment', reference: mode === 'set' ? 'Conteo físico' : 'Ajuste manual',
+        createdAt: nowIso,
+      }]);
+    }
     return nextStock;
   }
 
   const db = await getDb();
-  const row = await db.getFirstAsync<{ stock: number }>(
-    'SELECT stock FROM products WHERE id = ?',
-    productId
-  );
-  if (!row) throw new Error('Producto no encontrado.');
-  const nextStock = Math.max(0, Math.round((mode === 'delta' ? Number(row.stock) + value : value) * 1000) / 1000);
-  await db.runAsync(
-    'UPDATE products SET stock = ?, updated_at = ? WHERE id = ?',
-    nextStock,
-    nowIso,
-    productId
-  );
+  let nextStock = 0;
+  await db.withExclusiveTransactionAsync(async txn => {
+    const row = await txn.getFirstAsync<{stock: number; name: string}>(
+      'SELECT stock, name FROM products WHERE id = ?', productId
+    );
+    if (!row) throw new Error('Producto no encontrado.');
+    const original = Number(row.stock);
+    nextStock = normalized(mode === 'delta' ? original + value : value);
+    if (nextStock < 0) throw new Error('El ajuste dejaría existencias negativas.');
+    if (nextStock === original) return;
+    await txn.runAsync('UPDATE products SET stock = ?, updated_at = ? WHERE id = ?',
+      nextStock, nowIso, productId);
+    await txn.runAsync(
+      'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      createId('stk'), productId, row.name, normalized(nextStock - original),
+      nextStock, 'adjustment', mode === 'set' ? 'Conteo físico' : 'Ajuste manual', nowIso
+    );
+  });
   return nextStock;
 }
 
@@ -562,6 +632,12 @@ export async function recordSale(
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    await appendWebStockMovements(input.items.map(item => {
+      const prod = snap.products.find(p => p.id === item.productId)!;
+      return { id: createId('stk'), productId: item.productId, productName: prod.name,
+        delta: -item.quantity, stockAfter: prod.stock, type: 'sale' as const,
+        reference: ticketNumber, createdAt: nowIso };
+    }));
     const updatedSettings = await saveSettings({
       ...settings,
       nextTicketSeq: settings.nextTicketSeq + 1,
@@ -627,9 +703,13 @@ export async function recordSale(
 
       await txn.runAsync(
         'UPDATE products SET stock = stock - ?, updated_at = ? WHERE id = ?',
-        si.quantity,
-        nowIso,
-        si.productId
+        si.quantity, nowIso, si.productId
+      );
+      const updated = await txn.getFirstAsync<{stock: number}>('SELECT stock FROM products WHERE id = ?', si.productId);
+      await txn.runAsync(
+        'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        createId('stk'), si.productId, si.productName, -si.quantity,
+        Number(updated?.stock ?? 0), 'sale', ticketNumber, nowIso
       );
     }
   });
@@ -662,12 +742,20 @@ export async function voidSale(saleId: string): Promise<void> {
       sales: snap.sales,
       cashMovements: snap.cashMovements,
     });
+    await appendWebStockMovements(sale.items.flatMap(item => {
+      const prod = snap.products.find(p => p.id === item.productId);
+      return prod ? [{
+        id: createId('stk'), productId: item.productId, productName: prod.name,
+        delta: item.quantity, stockAfter: prod.stock, type: 'void' as const,
+        reference: sale.ticketNumber, createdAt: nowIso,
+      }] : [];
+    }));
     return;
   }
 
   const db = await getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
-    const sale = await txn.getFirstAsync<{ status: string }>(
+    const sale = await txn.getFirstAsync<{ status: string; ticket_number: string }>(
       'SELECT status FROM sales WHERE id = ?',
       saleId
     );
@@ -684,10 +772,16 @@ export async function voidSale(saleId: string): Promise<void> {
     for (const item of items) {
       await txn.runAsync(
         'UPDATE products SET stock = stock + ?, updated_at = ? WHERE id = ?',
-        Number(item.quantity),
-        nowIso,
-        item.product_id
+        Number(item.quantity), nowIso, item.product_id
       );
+      const product = await txn.getFirstAsync<{stock: number; name: string}>('SELECT stock, name FROM products WHERE id = ?', item.product_id);
+      if (product) {
+        await txn.runAsync(
+          'INSERT INTO stock_movements (id, product_id, product_name, delta, stock_after, type, reference, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          createId('stk'), item.product_id, product.name, Number(item.quantity),
+          Number(product.stock), 'void', sale.ticket_number, nowIso
+        );
+      }
     }
   });
 }
