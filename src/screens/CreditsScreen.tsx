@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CreditPayment, Sale, StoreSettings } from '../types/pos';
 import { COLORS, RADII } from '../theme';
-import { formatCurrency, formatDateTime, roundMoney } from '../utils/posCalculations';
+import { formatCurrency, formatDateTime } from '../utils/posCalculations';
+import { calculateCreditBalances, creditBalancesByCustomer } from '../utils/creditCalculations';
 
 interface CreditsScreenProps {
   sales: Sale[];
@@ -17,23 +18,11 @@ export function CreditsScreen({ sales, payments, settings, onAddPayment }: Credi
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const creditSales = useMemo(() => sales.filter(s =>
-    s.paymentMethod === 'credit' && s.status === 'completed'
-  ).map(s => {
-    const paid = payments.filter(p => p.saleId === s.id).reduce((sum, p) => sum + p.amount, 0);
-    return { sale: s, paid: roundMoney(paid), due: Math.max(0, roundMoney(s.total - paid)) };
-  }), [sales, payments]);
+  const creditSales = useMemo(() => calculateCreditBalances(sales, payments), [sales, payments]);
   const debtTotal = creditSales.reduce((sum, x) => sum + x.due, 0);
   const outstanding = creditSales.filter(x => x.due > 0);
 
-  const balances = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const row of outstanding) {
-      const key = row.sale.customerName.trim();
-      map.set(key, roundMoney((map.get(key) ?? 0) + row.due));
-    }
-    return [...map.entries()].sort((a, b) => b[1] - a[1]);
-  }, [outstanding]);
+  const balances = useMemo(() => creditBalancesByCustomer(creditSales), [creditSales]);
 
   const submit = async () => {
     if (!selected || busy) return;
