@@ -487,7 +487,7 @@ export function PosScreen({
             >
               <View style={styles.productTopRow}>
                 <Pressable
-                  onPress={() => toggleFavorite(item.id)}
+                  onPress={(event) => { event.stopPropagation(); toggleFavorite(item.id); }}
                   accessibilityLabel={favorites.includes(item.id) ? 'Quitar de favoritos' : 'Agregar a favoritos'}
                   style={styles.favoriteBtn}
                 >
@@ -528,7 +528,7 @@ export function PosScreen({
               <View style={styles.productBottomRow}>
                 <Text style={styles.productPrice}>{formatCurrency(item.salePrice, c)}</Text>
                 <Pressable
-                  onPress={() => openQuantityEditor(item.id, item.name, item.stock, 'add')}
+                  onPress={(event) => { event.stopPropagation(); openQuantityEditor(item.id, item.name, item.stock, 'add'); }}
                   disabled={outOfStock}
                   style={styles.catalogQuantityBtn}
                   accessibilityRole="button"
