@@ -230,6 +230,12 @@ export function ReportsScreen({
                 </Text>
               </Pressable>
               <Pressable
+                onPress={() => setCashModalType('out')}
+                style={[styles.miniBtn, { backgroundColor: COLORS.dangerLight }]}
+              >
+                <Text style={[styles.miniBtnText, { color: COLORS.danger }]}>- Retiro</Text>
+              </Pressable>
+              <Pressable
                 onPress={() => setCashModalType('close')}
                 style={[styles.miniBtn, { backgroundColor: COLORS.dangerLight }]}
               >
