@@ -118,8 +118,8 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           unit TEXT NOT NULL DEFAULT 'pza',
           cost_price REAL NOT NULL DEFAULT 0,
           sale_price REAL NOT NULL DEFAULT 0,
-          stock INTEGER NOT NULL DEFAULT 0,
-          min_stock INTEGER NOT NULL DEFAULT 0,
+          stock REAL NOT NULL DEFAULT 0,
+          min_stock REAL NOT NULL DEFAULT 0,
           active INTEGER NOT NULL DEFAULT 1,
           updated_at TEXT NOT NULL
         );
@@ -147,7 +147,7 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           product_id TEXT NOT NULL,
           product_name TEXT NOT NULL,
           barcode TEXT NOT NULL DEFAULT '',
-          quantity INTEGER NOT NULL,
+          quantity REAL NOT NULL,
           unit_price REAL NOT NULL,
           cost_price REAL NOT NULL DEFAULT 0,
           discount_percent REAL NOT NULL DEFAULT 0,
@@ -358,8 +358,8 @@ export async function saveProduct(input: ProductInput): Promise<Product> {
     unit: input.unit.trim() || 'pza',
     costPrice: roundMoney(Math.max(0, input.costPrice)),
     salePrice: roundMoney(Math.max(0, input.salePrice)),
-    stock: Math.max(0, Math.floor(input.stock)),
-    minStock: Math.max(0, Math.floor(input.minStock)),
+    stock: Math.max(0, Math.round(input.stock * 1000) / 1000),
+    minStock: Math.max(0, Math.round(input.minStock * 1000) / 1000),
     active: input.active,
     updatedAt: nowIso,
   };
@@ -436,7 +436,7 @@ export async function adjustProductStock(
     const snap = await readWebSnapshot();
     const target = snap.products.find((p) => p.id === productId);
     if (!target) throw new Error('Producto no encontrado.');
-    const nextStock = Math.max(0, Math.floor(mode === 'delta' ? target.stock + value : value));
+    const nextStock = Math.max(0, Math.round((mode === 'delta' ? target.stock + value : value) * 1000) / 1000);
     target.stock = nextStock;
     target.updatedAt = nowIso;
     await writeWebSnapshot({
@@ -453,7 +453,7 @@ export async function adjustProductStock(
     productId
   );
   if (!row) throw new Error('Producto no encontrado.');
-  const nextStock = Math.max(0, Math.floor(mode === 'delta' ? Number(row.stock) + value : value));
+  const nextStock = Math.max(0, Math.round((mode === 'delta' ? Number(row.stock) + value : value) * 1000) / 1000);
   await db.runAsync(
     'UPDATE products SET stock = ?, updated_at = ? WHERE id = ?',
     nextStock,
