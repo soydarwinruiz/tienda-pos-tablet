@@ -2,7 +2,7 @@ name: Compilar APK Android
 
 on:
   push:
-    branches: [main, master, feature/mejoras-integrales-pos]
+    branches: [main, master, feature/control-inventario-seguro-v20]
   workflow_dispatch:
 
 concurrency:
