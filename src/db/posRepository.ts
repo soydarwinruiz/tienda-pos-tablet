@@ -832,7 +832,7 @@ export async function voidSale(saleId: string): Promise<void> {
   const db = await getDb();
   await db.withExclusiveTransactionAsync(async (txn) => {
     const sale = await txn.getFirstAsync<{ status: string; ticket_number: string }>(
-      'SELECT status FROM sales WHERE id = ?',
+      'SELECT status, ticket_number FROM sales WHERE id = ?',
       saleId
     );
     if (!sale) throw new Error('Venta no encontrada.');
