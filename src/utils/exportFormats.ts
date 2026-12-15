@@ -202,7 +202,8 @@ export function buildBackupPayload(
   products: Product[],
   sales: Sale[],
   cashMovements: CashMovement[],
-  settings: StoreSettings
+  settings: StoreSettings,
+  creditPayments: BackupPayload['creditPayments'] = []
 ): BackupPayload {
   return {
     version: 1,
@@ -211,6 +212,7 @@ export function buildBackupPayload(
     products,
     sales,
     cashMovements,
+    creditPayments,
   };
 }
 
@@ -244,5 +246,6 @@ export function parseBackupPayload(jsonText: string): BackupPayload {
     products: candidate.products,
     sales: candidate.sales,
     cashMovements: candidate.cashMovements,
+    creditPayments: Array.isArray(candidate.creditPayments) ? candidate.creditPayments : [],
   };
 }
