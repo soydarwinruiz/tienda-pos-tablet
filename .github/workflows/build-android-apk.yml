@@ -5,6 +5,10 @@ on:
     branches: [main, master, feature/mejoras-integrales-pos]
   workflow_dispatch:
 
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-apk:
     name: Build Android APK
