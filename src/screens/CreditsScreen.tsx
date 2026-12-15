@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Alert, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { CreditPayment, Sale, StoreSettings } from '../types/pos';
 import { COLORS, RADII } from '../theme';
-import { formatCurrency, formatDateTime } from '../utils/posCalculations';
+import { formatCurrency, formatDateTime, roundMoney } from '../utils/posCalculations';
 import { calculateCreditBalances, creditBalancesByCustomer } from '../utils/creditCalculations';
 
 interface CreditsScreenProps {
