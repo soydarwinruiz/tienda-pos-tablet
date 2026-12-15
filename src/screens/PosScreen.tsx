@@ -353,6 +353,10 @@ export function PosScreen({
       Alert.alert('Carrito vacío', 'Agrega productos antes de cobrar.');
       return;
     }
+    if (paymentMethod === 'credit' && !customerName.trim()) {
+      Alert.alert('Cliente requerido', 'Escribe el nombre del cliente para registrar un fiado.');
+      return;
+    }
     if (paymentMethod === 'cash' && !changeInfo.isSufficient) {
       Alert.alert(
         'Efectivo insuficiente',
@@ -368,7 +372,7 @@ export function PosScreen({
         items: cart,
         globalDiscountPercent: globalDiscount,
         paymentMethod,
-        amountPaid: paymentMethod === 'cash' ? parsedCash : totals.total,
+        amountPaid: paymentMethod === 'cash' ? parsedCash : paymentMethod === 'credit' ? 0 : totals.total,
         customerName,
         notes,
       });
@@ -685,6 +689,7 @@ export function PosScreen({
             { id: 'cash', label: 'Efectivo', icon: 'cash-outline' },
             { id: 'card', label: 'Tarjeta', icon: 'card-outline' },
             { id: 'transfer', label: 'Transf.', icon: 'phone-portrait-outline' },
+            { id: 'credit', label: 'Fiado', icon: 'person-outline' },
           ] as const
         ).map((m) => {
           const active = paymentMethod === m.id;
@@ -765,7 +770,7 @@ export function PosScreen({
         style={styles.customerInput}
         value={customerName}
         onChangeText={setCustomerName}
-        placeholder="Cliente o nota (opcional)"
+        placeholder={paymentMethod === 'credit' ? 'Nombre del cliente (obligatorio)' : 'Cliente o nota (opcional)'}
         placeholderTextColor={COLORS.textMuted}
       />
     </View>
