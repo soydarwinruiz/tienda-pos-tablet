@@ -2,7 +2,7 @@ name: Compilar APK Android
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, feature/mejoras-integrales-pos]
   workflow_dispatch:
 
 jobs:
