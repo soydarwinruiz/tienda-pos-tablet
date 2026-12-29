@@ -78,7 +78,7 @@ describe('exportFormats', () => {
   it('round-trips backup JSON and rejects malformed payloads', () => {
     const payload = buildBackupPayload([], [], [], DEFAULT_SETTINGS);
     const parsed = parseBackupPayload(JSON.stringify(payload));
-    expect(parsed.version).toBe(1);
+    expect(parsed.version).toBe(2);
     expect(parsed.settings.storeName).toBe(DEFAULT_SETTINGS.storeName);
 
     expect(() => parseBackupPayload('not-json')).toThrow();
@@ -91,4 +91,15 @@ it('mantiene las categorías personalizadas sin productos al importar el respald
     const payload = buildBackupPayload([], [], [], { ...DEFAULT_SETTINGS, categories });
     expect(parseBackupPayload(JSON.stringify(payload)).settings.categories).toEqual(categories);
   }
+});
+
+it('exports the debt and stock ledgers and keeps user text from becoming a spreadsheet formula', async () => {
+  const { creditBalancesToCsv, stockMovementsToCsv } = await import('../exportFormats');
+  const sale = { ticketNumber: 'T-000010', customerName: '=1+1', createdAt: '2026-12-28T13:00:00Z', total: 100 } as Sale;
+  const credits = creditBalancesToCsv([{ sale, paid: 35, due: 65 }]);
+  expect(credits).toContain("'=1+1");
+  expect(credits).toContain('100.00,35.00,65.00,Pendiente');
+  const inventory = stockMovementsToCsv([{ id: 's', productId: 'p', productName: 'Arroz', delta: -0.25,
+    stockAfter: 2.75, type: 'sale', reference: 'T-000010', createdAt: '2026-12-28T13:00:00Z' }]);
+  expect(inventory).toContain('Arroz,Venta,-0.25,2.75,T-000010');
 });

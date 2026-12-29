@@ -1,7 +1,7 @@
 import { CategoryManager } from '../components/CategoryManager';
 import { CategoryChange } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   Alert,
   Platform,
@@ -17,7 +17,8 @@ import { UpdateCard } from '../components/UpdateCard';
 import { COLORS, RADII } from '../theme';
 import { BackupPayload, CashMovement, CreditPayment, Product, Sale, StoreSettings } from '../types/pos';
 import { exportTextFile, pickJsonBackupFile } from '../utils/deviceExport';
-import { buildBackupPayload, parseBackupPayload } from '../utils/exportFormats';
+import { parseBackupPayload } from '../utils/exportFormats';
+import { createStoreBackup } from '../db/posRepository';
 
 interface SettingsScreenProps {
   onCategoryChange: (change: CategoryChange) => Promise<void>;
@@ -38,9 +39,6 @@ export function SettingsScreen({
   onCategoryChange,
   settings,
   products,
-  sales,
-  cashMovements,
-  creditPayments,
   onSaveSettings,
   onRestoreBackup,
   onResetDemo,
@@ -55,6 +53,7 @@ export function SettingsScreen({
   const [taxIncluded, setTaxIncluded] = useState(settings.taxIncluded);
   const [receiptFooter, setReceiptFooter] = useState(settings.receiptFooter);
   const [saving, setSaving] = useState(false);
+  const restoreLock = useRef(false);
 
   const handleSave = async () => {
     const parsedTax = parseFloat(taxRateText.replace(',', '.')) || 0;
@@ -72,6 +71,8 @@ export function SettingsScreen({
         receiptFooter: receiptFooter.trim(),
       });
       Alert.alert('Guardado', 'Los ajustes de la tienda se actualizaron correctamente.');
+    } catch (error) {
+      Alert.alert('No se pudieron guardar los ajustes', error instanceof Error ? error.message : 'Intenta nuevamente.');
     } finally {
       setSaving(false);
     }
@@ -79,7 +80,7 @@ export function SettingsScreen({
 
   const handleExportBackup = async () => {
     try {
-      const payload = buildBackupPayload(products, sales, cashMovements, settings, creditPayments);
+      const payload = await createStoreBackup();
       const dateTag = new Date().toISOString().slice(0, 10);
       await exportTextFile(
         `respaldo_tienda_${dateTag}.json`,
@@ -102,12 +103,18 @@ export function SettingsScreen({
       const payload = parseBackupPayload(raw);
       Alert.alert(
         'Confirmar restauración',
-        `Se restaurarán ${payload.products.length} productos y ${payload.sales.length} ventas. Esto reemplazará los datos actuales.`,
+        `Se restaurarán ${payload.products.length} productos, ${payload.sales.length} ventas, ${payload.creditPayments?.length ?? 0} abonos y ${payload.stockMovements?.length ?? 0} movimientos de inventario. Esto reemplazará los datos actuales.${payload.version === 1 ? " Este respaldo antiguo puede no incluir el historial de inventario." : ""}`,
         [
           { text: 'Cancelar', style: 'cancel' },
           {
             text: 'Restaurar',
-            onPress: () => void onRestoreBackup(payload),
+            onPress: () => {
+              if (restoreLock.current) return;
+              restoreLock.current = true;
+              void onRestoreBackup(payload).catch(error => {
+                Alert.alert('No se pudo restaurar', error instanceof Error ? error.message : 'Verifica el archivo e intenta nuevamente.');
+              }).finally(() => { restoreLock.current = false; });
+            },
           },
         ]
       );

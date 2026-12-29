@@ -6,6 +6,19 @@ export type CashMovementType = 'open' | 'in' | 'out' | 'close';
 
 export type ReportPeriod = 'today' | 'week' | 'month' | 'all';
 
+export type StockMovementType = 'adjustment' | 'sale' | 'void' | 'purchase';
+
+export interface StockMovement {
+  id: string;
+  productId: string;
+  productName: string;
+  delta: number;
+  stockAfter: number;
+  type: StockMovementType;
+  reference: string;
+  createdAt: string;
+}
+
 export interface Product {
   id: string;
   barcode: string;
@@ -117,4 +130,5 @@ export interface BackupPayload {
   sales: Sale[];
   cashMovements: CashMovement[];
   creditPayments?: CreditPayment[];
+  stockMovements?: StockMovement[];
 }

@@ -1,7 +1,7 @@
 import { categoryList } from '../utils/categories';
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
-import { loadStockMovements, StockMovement } from '../db/posRepository';
+import React, { useMemo, useRef, useState } from 'react';
+import { loadStockMovements, loadBackupStockMovements, StockMovement } from '../db/posRepository';
 import {
   Alert,
   FlatList,
@@ -21,7 +21,7 @@ import { COLORS, RADII } from '../theme';
 import { Product, ProductInput, StoreSettings } from '../types/pos';
 import { exportTextFile, pickInventoryCsvFile } from '../utils/deviceExport';
 import { importProductsCsv } from '../utils/importProductsCsv';
-import { productsToCsv } from '../utils/exportFormats';
+import { productsToCsv, stockMovementsToCsv } from '../utils/exportFormats';
 import { formatCurrency, isLowStock } from '../utils/posCalculations';
 
 interface InventoryScreenProps {
@@ -59,8 +59,12 @@ export function InventoryScreen({
   const [receivedQuantity, setReceivedQuantity] = useState('');
   const [receivedCost, setReceivedCost] = useState('');
   const [receiving, setReceiving] = useState(false);
+  const receivingLock = useRef(false);
+  const stockLock = useRef(false);
+  const [stockSaving, setStockSaving] = useState(false);
+  const [historyQuery, setHistoryQuery] = useState('');
   const submitReceiving = async () => {
-    if (!receivingProduct || receiving) return;
+    if (!receivingProduct || receivingLock.current) return;
     const qty = Number(receivedQuantity.trim().replace(',', '.'));
     const cost = Number(receivedCost.trim().replace(',', '.'));
     if (!supplierName.trim() || !receivedQuantity.trim() || !receivedCost.trim() ||
@@ -68,6 +72,7 @@ export function InventoryScreen({
       Alert.alert('Datos inválidos', 'Indica proveedor, cantidad positiva y costo válido.');
       return;
     }
+    receivingLock.current = true;
     try {
       setReceiving(true);
       await onReceiveSupplierStock(receivingProduct.id, qty, supplierName, cost);
@@ -77,16 +82,35 @@ export function InventoryScreen({
       setReceivedCost('');
     } catch (error) {
       Alert.alert('No se pudo registrar la entrada', error instanceof Error ? error.message : 'Error desconocido.');
-    } finally { setReceiving(false); }
+    } finally { receivingLock.current = false; setReceiving(false); }
   };
   const showHistory = async () => {
     setHistoryBusy(true);
     try {
-      setMovements(await loadStockMovements(200));
+      setMovements(await loadStockMovements(1000));
+      setHistoryQuery('');
       setHistoryVisible(true);
     } catch (error) {
       Alert.alert('Error de historial', error instanceof Error ? error.message : 'No se pudo cargar.');
     } finally { setHistoryBusy(false); }
+  };
+
+  const filteredMovements = useMemo(() => {
+    const query = historyQuery.trim().toLocaleLowerCase();
+    return movements.filter(m => `${m.productName} ${m.reference}`.toLocaleLowerCase().includes(query));
+  }, [movements, historyQuery]);
+  const exportHistory = async () => {
+    try {
+      const all = await loadBackupStockMovements();
+      await exportTextFile(`movimientos_inventario_${new Date().toISOString().slice(0, 10)}.csv`,
+        stockMovementsToCsv(all), 'text/csv', 'Exportar historial completo');
+    } catch (error) {
+      Alert.alert('No se pudo exportar el historial', error instanceof Error ? error.message : 'Intenta nuevamente.');
+    }
+  };
+  const adjustStockSafely = async (id: string, value: number, mode: 'set' | 'delta') => {
+    try { await onAdjustStock(id, value, mode); }
+    catch (error) { Alert.alert('No se pudo ajustar el inventario', error instanceof Error ? error.message : 'Intenta nuevamente.'); }
   };
 
   const c = settings.currencySymbol;
@@ -203,21 +227,29 @@ export function InventoryScreen({
         {
           text: 'Eliminar',
           style: 'destructive',
-          onPress: () => void onDeleteProduct(product.id),
+          onPress: () => { void onDeleteProduct(product.id).catch(error => {
+            Alert.alert('No se pudo eliminar', error instanceof Error ? error.message : 'Intenta nuevamente.');
+          }); },
         },
       ]
     );
   };
 
   const handleApplyExactStock = async () => {
-    if (!stockModalProduct) return;
-    const parsed = parseFloat(stockInputValue.replace(',', '.'));
-    if (Number.isNaN(parsed) || parsed < 0) {
+    if (!stockModalProduct || stockLock.current) return;
+    const parsed = Number(stockInputValue.trim().replace(',', '.'));
+    if (!stockInputValue.trim() || !Number.isFinite(parsed) || parsed < 0) {
       Alert.alert('Cantidad inválida', 'Ingresa un número mayor o igual a 0.');
       return;
     }
-    await onAdjustStock(stockModalProduct.id, parsed, 'set');
-    setStockModalProduct(null);
+    stockLock.current = true;
+    setStockSaving(true);
+    try {
+      await onAdjustStock(stockModalProduct.id, parsed, 'set');
+      setStockModalProduct(null);
+    } catch (error) {
+      Alert.alert('No se pudo guardar el stock', error instanceof Error ? error.message : 'Intenta nuevamente.');
+    } finally { stockLock.current = false; setStockSaving(false); }
   };
 
   const header = (
@@ -434,7 +466,7 @@ export function InventoryScreen({
               <View style={styles.rowControls}>
                 <View style={styles.stockControlBox}>
                   <Pressable
-                    onPress={() => void onAdjustStock(item.id, -1, 'delta')}
+                    onPress={() => void adjustStockSafely(item.id, -1, 'delta')}
                     style={styles.stockStepBtn}
                   >
                     <Ionicons name="remove" size={18} color={COLORS.text} />
@@ -453,7 +485,7 @@ export function InventoryScreen({
                   </Pressable>
 
                   <Pressable
-                    onPress={() => void onAdjustStock(item.id, 1, 'delta')}
+                    onPress={() => void adjustStockSafely(item.id, 1, 'delta')}
                     style={styles.stockStepBtn}
                   >
                     <Ionicons name="add" size={18} color={COLORS.text} />
@@ -495,7 +527,7 @@ export function InventoryScreen({
         onSave={onSaveProduct}
       />
 
-      <Modal visible={receivingProduct !== null} transparent animationType="fade" onRequestClose={() => setReceivingProduct(null)}>
+      <Modal visible={receivingProduct !== null} transparent animationType="fade" onRequestClose={() => { if (!receivingLock.current) setReceivingProduct(null); }}>
         <View style={styles.modalBackdrop}>
           <View style={[styles.stockModalCard, { padding: 18, gap: 12 }]}>
             <Text style={styles.modalTitle}>Entrada de mercancía</Text>
@@ -503,9 +535,9 @@ export function InventoryScreen({
             <TextInput style={styles.modalInput} placeholder="Nombre del proveedor" value={supplierName} onChangeText={setSupplierName} />
             <TextInput style={styles.modalInput} placeholder="Cantidad recibida" keyboardType="decimal-pad" value={receivedQuantity} onChangeText={setReceivedQuantity} />
             <TextInput style={styles.modalInput} placeholder="Costo unitario" keyboardType="decimal-pad" value={receivedCost} onChangeText={setReceivedCost} />
-            <Text style={styles.modalSub}>La entrada aumenta existencias y actualiza el costo del producto. El proveedor queda en el historial.</Text>
+            <Text style={styles.modalSub}>Aumenta las existencias y usa el costo unitario de esta entrada. El proveedor queda en el historial. El pago al proveedor se registra por separado en Caja.</Text>
             <View style={styles.modalActions}>
-              <Pressable onPress={() => setReceivingProduct(null)} style={styles.secondaryBtn}>
+              <Pressable disabled={receiving} onPress={() => setReceivingProduct(null)} style={styles.secondaryBtn}>
                 <Text style={styles.secondaryBtnText}>Cancelar</Text>
               </Pressable>
               <Pressable disabled={receiving} onPress={() => void submitReceiving()} style={styles.primaryBtn}>
@@ -519,21 +551,25 @@ export function InventoryScreen({
         <View style={styles.modalBackdrop}>
           <View style={[styles.stockModalCard, { maxHeight: '85%', padding: 18, gap: 10 }]}>
             <Text style={styles.modalTitle}>Movimientos de inventario</Text>
-            <Text style={styles.modalSub}>Últimos 200 movimientos desde la instalación de esta versión.</Text>
-            <ScrollView>
-              {movements.length === 0 ? <Text style={styles.modalSub}>Sin movimientos registrados.</Text> :
-                movements.map(m => (
-                  <View key={m.id} style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
-                    <Text style={{ fontWeight: '700', color: COLORS.text }}>{m.productName}</Text>
-                    <Text style={{ color: COLORS.textMuted }}>
-                      {m.delta > 0 ? '+' : ''}{m.delta} · Quedan {m.stockAfter} · {m.type === 'sale' ? 'Venta' : m.type === 'void' ? 'Anulación' : m.type === 'purchase' ? 'Proveedor' : 'Ajuste'}
-                    </Text>
-                    <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>
-                      {new Date(m.createdAt).toLocaleString('es-CO')} {m.reference ? `· ${m.reference}` : ''}
-                    </Text>
-                  </View>
-                ))}
-            </ScrollView>
+            <Text style={styles.modalSub}>Hasta 1.000 movimientos recientes. La exportación incluye todo el historial conservado.</Text>
+            <TextInput style={styles.modalInput} value={historyQuery} onChangeText={setHistoryQuery}
+              placeholder="Buscar producto, proveedor o ticket" accessibilityLabel="Buscar movimientos de inventario" />
+            <Pressable onPress={() => void exportHistory()} style={styles.secondaryBtn}>
+              <Text style={styles.secondaryBtnText}>Exportar historial completo CSV</Text>
+            </Pressable>
+            <FlatList data={filteredMovements} keyExtractor={m => m.id} keyboardShouldPersistTaps="handled"
+              ListEmptyComponent={<Text style={styles.modalSub}>No hay movimientos que coincidan.</Text>}
+              renderItem={({ item: m }) => (
+                <View style={{ paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: COLORS.border }}>
+                  <Text style={{ fontWeight: '700', color: COLORS.text }}>{m.productName}</Text>
+                  <Text style={{ color: COLORS.textMuted }}>
+                    {m.delta > 0 ? '+' : ''}{m.delta} · Quedan {m.stockAfter} · {m.type === 'sale' ? 'Venta' : m.type === 'void' ? 'Anulación' : m.type === 'purchase' ? 'Proveedor' : 'Ajuste'}
+                  </Text>
+                  <Text style={{ color: COLORS.textMuted, fontSize: 12 }}>
+                    {new Date(m.createdAt).toLocaleString('es-CO')} {m.reference ? `· ${m.reference}` : ''}
+                  </Text>
+                </View>
+              )} />
             <Pressable onPress={() => setHistoryVisible(false)} style={styles.primaryBtn}>
               <Text style={styles.primaryBtnText}>Cerrar</Text>
             </Pressable>
@@ -554,7 +590,7 @@ export function InventoryScreen({
         visible={Boolean(stockModalProduct)}
         transparent
         animationType="fade"
-        onRequestClose={() => setStockModalProduct(null)}
+        onRequestClose={() => { if (!stockLock.current) setStockModalProduct(null); }}
       >
         <KeyboardAvoidingView
           style={styles.modalBackdrop}
@@ -595,8 +631,8 @@ export function InventoryScreen({
               >
                 <Text style={styles.secondaryBtnText}>Cancelar</Text>
               </Pressable>
-              <Pressable onPress={() => void handleApplyExactStock()} style={styles.primaryBtn}>
-                <Text style={styles.primaryBtnText}>Guardar stock</Text>
+              <Pressable disabled={stockSaving} onPress={() => void handleApplyExactStock()} style={styles.primaryBtn}>
+                <Text style={styles.primaryBtnText}>{stockSaving ? 'Guardando...' : 'Guardar stock'}</Text>
               </Pressable>
             </View>
           </ScrollView>

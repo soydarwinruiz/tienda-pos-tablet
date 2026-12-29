@@ -1,8 +1,11 @@
-import { BackupPayload, CashMovement, Product, Sale, StoreSettings } from '../types/pos';
+import { validateBackupPayload } from './backupValidation';
+import { CreditSaleBalance } from './creditCalculations';
+import { BackupPayload, StockMovement, CashMovement, Product, Sale, StoreSettings } from '../types/pos';
 import { formatCurrency, formatDateTime, paymentMethodLabel } from './posCalculations';
 
 function escapeCsvCell(value: string | number | boolean): string {
-  const str = String(value ?? '');
+  const raw = String(value ?? '');
+  const str = typeof value === 'string' && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\n\r]/.test(str)) {
     return `"${str.replace(/"/g, '""')}"`;
   }
@@ -203,16 +206,18 @@ export function buildBackupPayload(
   sales: Sale[],
   cashMovements: CashMovement[],
   settings: StoreSettings,
-  creditPayments: BackupPayload['creditPayments'] = []
+  creditPayments: BackupPayload['creditPayments'] = [],
+  stockMovements: StockMovement[] = []
 ): BackupPayload {
   return {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     settings,
     products,
     sales,
     cashMovements,
     creditPayments,
+    stockMovements,
   };
 }
 
@@ -224,28 +229,25 @@ export function parseBackupPayload(jsonText: string): BackupPayload {
     throw new Error('El archivo no contiene un JSON válido.');
   }
 
-  if (!parsed || typeof parsed !== 'object') {
-    throw new Error('Formato de respaldo inválido.');
-  }
+  return validateBackupPayload(parsed);
+}
 
-  const candidate = parsed as Partial<BackupPayload>;
-  if (
-    !Array.isArray(candidate.products) ||
-    !Array.isArray(candidate.sales) ||
-    !Array.isArray(candidate.cashMovements) ||
-    !candidate.settings ||
-    typeof candidate.settings !== 'object'
-  ) {
-    throw new Error('El respaldo no tiene la estructura esperada (productos, ventas, caja, ajustes).');
-  }
+export function creditBalancesToCsv(balances: CreditSaleBalance[]): string {
+  const rows: (string | number)[][] = [
+    ['Ticket', 'Cliente', 'Fecha', 'Total_Fiado', 'Abonado', 'Saldo_Pendiente', 'Estado'],
+    ...balances.map(({ sale, paid, due }) => [sale.ticketNumber, sale.customerName,
+      formatDateTime(sale.createdAt), sale.total.toFixed(2), paid.toFixed(2), due.toFixed(2),
+      due > 0 ? 'Pendiente' : 'Pagado']),
+  ];
+  return '\uFEFF' + rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n');
+}
 
-  return {
-    version: typeof candidate.version === 'number' ? candidate.version : 1,
-    exportedAt: typeof candidate.exportedAt === 'string' ? candidate.exportedAt : new Date().toISOString(),
-    settings: candidate.settings,
-    products: candidate.products,
-    sales: candidate.sales,
-    cashMovements: candidate.cashMovements,
-    creditPayments: Array.isArray(candidate.creditPayments) ? candidate.creditPayments : [],
-  };
+export function stockMovementsToCsv(movements: StockMovement[]): string {
+  const labels = { adjustment: 'Ajuste', sale: 'Venta', void: 'Anulación', purchase: 'Entrada de proveedor' };
+  const rows: (string | number)[][] = [
+    ['Fecha', 'Producto', 'Tipo', 'Cantidad', 'Existencia_Resultante', 'Referencia'],
+    ...movements.map(m => [formatDateTime(m.createdAt), m.productName, labels[m.type],
+      m.delta, m.stockAfter, m.reference]),
+  ];
+  return '\uFEFF' + rows.map(row => row.map(escapeCsvCell).join(',')).join('\r\n');
 }
