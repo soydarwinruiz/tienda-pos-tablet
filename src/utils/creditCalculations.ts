@@ -29,3 +29,19 @@ export function creditBalancesByCustomer(balances: CreditSaleBalance[]): [string
   }
   return [...grouped].sort((a, b) => b[1] - a[1]);
 }
+
+export type CreditFilter = 'pending' | 'paid' | 'all';
+
+function searchable(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase().trim();
+}
+
+export function filterCreditBalances(balances: CreditSaleBalance[], query: string, filter: CreditFilter): CreditSaleBalance[] {
+  const tokens = searchable(query).split(/\s+/).filter(Boolean);
+  return balances.filter(row => {
+    if (filter === 'pending' && row.due <= 0) return false;
+    if (filter === 'paid' && row.due > 0) return false;
+    const text = searchable(`${row.sale.customerName} ${row.sale.ticketNumber}`);
+    return tokens.every(token => text.includes(token));
+  }).sort((a, b) => b.sale.createdAt.localeCompare(a.sale.createdAt));
+}

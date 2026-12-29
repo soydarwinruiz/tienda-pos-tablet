@@ -27,3 +27,22 @@ describe('cartera de fiados', () => {
     expect(calculateCreditBalances([sampleSale({total:10})],[{id:'a',saleId:'sale1',amount:10.01,note:'',createdAt:'2026-12-15T13:00:00Z'}])[0].due).toBe(0);
   });
 });
+
+it('busca sin depender de mayúsculas o tildes y distingue tickets pendientes y pagados', async () => {
+  const { filterCreditBalances } = await import('../creditCalculations');
+  const balances = calculateCreditBalances([
+    sampleSale({ id: 'a', customerName: 'José Pérez', ticketNumber: 'T-000015' }),
+    sampleSale({ id: 'b', customerName: 'Ana', ticketNumber: 'T-000016' }),
+  ], [{ id: 'ab', saleId: 'b', amount: 100, note: '', createdAt: '2026-12-28T13:00:00Z' }]);
+  expect(filterCreditBalances(balances, 'JOSE 000015', 'pending').map(x => x.sale.id)).toEqual(['a']);
+  expect(filterCreditBalances(balances, '', 'paid').map(x => x.sale.id)).toEqual(['b']);
+  expect(filterCreditBalances(balances, 'Ana', 'pending')).toEqual([]);
+  expect(filterCreditBalances(balances, '', 'all')).toHaveLength(2);
+});
+
+it('no fusiona silenciosamente nombres diferentes al agrupar saldos', () => {
+  const balances = calculateCreditBalances([
+    sampleSale({ id: 'a', customerName: 'José' }), sampleSale({ id: 'b', customerName: 'Jose' }),
+  ], []);
+  expect(creditBalancesByCustomer(balances)).toHaveLength(2);
+});

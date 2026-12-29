@@ -158,9 +158,11 @@ export function calculateChange(total: number, amountPaid: number): {
 }
 
 export function isInPeriod(isoDate: string, period: ReportPeriod, now = new Date()): boolean {
-  if (period === 'all') return true;
   const date = new Date(isoDate);
   if (Number.isNaN(date.getTime())) return false;
+  if (period === 'all') return true;
+  const endOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (date >= endOfToday) return false;
 
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
 

@@ -192,3 +192,15 @@ describe('posCalculations', () => {
     });
   });
 });
+
+it('keeps future-day records out of current reports and honors local date boundaries', async () => {
+  const { isInPeriod } = await import('../posCalculations');
+  const now = new Date(2026, 11, 28, 12);
+  expect(isInPeriod(new Date(2026, 11, 28, 23, 59).toISOString(), 'today', now)).toBe(true);
+  expect(isInPeriod(new Date(2026, 11, 29).toISOString(), 'today', now)).toBe(false);
+  expect(isInPeriod(new Date(2026, 11, 29).toISOString(), 'week', now)).toBe(false);
+  expect(isInPeriod(new Date(2026, 11, 29).toISOString(), 'month', now)).toBe(false);
+  expect(isInPeriod(new Date(2026, 11, 22).toISOString(), 'week', now)).toBe(true);
+  expect(isInPeriod(new Date(2026, 11, 21, 23, 59).toISOString(), 'week', now)).toBe(false);
+  expect(isInPeriod('invalid', 'all', now)).toBe(false);
+});

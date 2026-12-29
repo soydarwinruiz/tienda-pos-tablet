@@ -56,6 +56,7 @@ export default function App() {
   const showSidebar = width >= 960 * Math.max(1, fontScale);
 
   const [loading, setLoading] = useState(true);
+  const [refreshError, setRefreshError] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<TabId>('pos');
   const [products, setProducts] = useState<Product[]>([]);
   const [sales, setSales] = useState<Sale[]>([]);
@@ -71,6 +72,7 @@ export default function App() {
     setSales(snap.sales);
     setCashMovements(snap.cashMovements);
     setSettings(snap.settings);
+    setRefreshError(null);
   }, []);
 
   useEffect(() => {
@@ -78,6 +80,7 @@ export default function App() {
       try {
         await refreshStore();
       } catch (err) {
+        setRefreshError('No se pudo leer el almacenamiento local. Intenta cargarlo nuevamente.');
         Alert.alert(
           'Error de base de datos',
           err instanceof Error ? err.message : 'No se pudo cargar el almacenamiento local.'
@@ -93,9 +96,17 @@ export default function App() {
     [products]
   );
 
+  // A refresh failure after a committed operation must never invite a duplicate payment.
+  const refreshAfterWrite = async () => {
+    try { await refreshStore(); }
+    catch {
+      setRefreshError('La operación se guardó, pero no se pudo actualizar la pantalla. Recarga los datos para continuar.');
+    }
+  };
+
   const handleSaveProduct = async (input: ProductInput) => {
     await saveProduct(input);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleAdjustStock = async (
@@ -104,17 +115,17 @@ export default function App() {
     mode: 'delta' | 'set'
   ) => {
     await adjustProductStock(productId, value, mode);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleReceiveSupplierStock = async (productId: string, quantity: number, supplier: string, unitCost: number) => {
     await receiveSupplierStock(productId, quantity, supplier, unitCost);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleDeleteProduct = async (productId: string) => {
     await deleteProduct(productId);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleCompleteSale = async (params: {
@@ -126,18 +137,18 @@ export default function App() {
     notes: string;
   }) => {
     const { sale } = await recordSale(params, settings);
-    await refreshStore();
+    await refreshAfterWrite();
     setTicketModalSale(sale);
   };
 
   const handleVoidSale = async (saleId: string) => {
     await voidSale(saleId);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleAddCreditPayment = async (saleId: string, amount: number, note: string) => {
     await addCreditPayment(saleId, amount, note);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleAddCashMovement = async (
@@ -146,28 +157,28 @@ export default function App() {
     reason: string
   ) => {
     await addCashMovement(type, amount, reason);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleSaveSettings = async (next: StoreSettings) => {
     await saveSettings(next);
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleRestoreBackup = async (payload: BackupPayload) => {
     await restoreBackup(payload);
-    await refreshStore();
+    await refreshAfterWrite();
     Alert.alert('Restauración completa', 'Se restauraron todos los datos del respaldo.');
   };
 
   const handleResetDemo = async () => {
     await resetWithDemoCatalog();
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const handleClearAll = async () => {
     await clearAllData();
-    await refreshStore();
+    await refreshAfterWrite();
   };
 
   const navItems: {
@@ -187,6 +198,25 @@ export default function App() {
     { id: 'reports', label: showSidebar ? 'Caja y Reportes' : 'Reportes', icon: 'bar-chart-outline' },
     { id: 'settings', label: 'Ajustes', icon: 'settings-outline' },
   ];
+
+  if (refreshError && !loading) {
+    return (
+      <SafeAreaProvider>
+        <SafeAreaView style={[styles.loadingScreen, { padding: 24, gap: 16 }]}>
+          <Text style={styles.loadingText}>{refreshError}</Text>
+          <Pressable accessibilityRole="button" style={{ padding: 16, backgroundColor: COLORS.primary, borderRadius: 12 }}
+            onPress={() => {
+              setLoading(true);
+              void refreshStore().catch(() => {
+                setRefreshError('Todavía no se pudieron cargar los datos. Cierra y abre la aplicación e intenta nuevamente.');
+              }).finally(() => setLoading(false));
+            }}>
+            <Text style={{ color: COLORS.white, fontWeight: '700' }}>Recargar datos</Text>
+          </Pressable>
+        </SafeAreaView>
+      </SafeAreaProvider>
+    );
+  }
 
   if (loading) {
     return (
@@ -284,10 +314,12 @@ export default function App() {
               />
             ) : (
               <SettingsScreen
-                key={JSON.stringify({ ...settings, categories: undefined })}
+                key={JSON.stringify([settings.storeName, settings.storeAddress, settings.storePhone,
+                  settings.taxId, settings.currencySymbol, settings.taxRatePercent,
+                  settings.taxIncluded, settings.receiptFooter])}
                 onCategoryChange={async change => {
                   await editCategories(change);
-                  await refreshStore();
+                  await refreshAfterWrite();
                 }}
                 settings={settings}
                 products={products}

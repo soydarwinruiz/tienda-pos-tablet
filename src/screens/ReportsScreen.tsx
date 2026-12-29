@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Alert,
   KeyboardAvoidingView,
@@ -62,6 +62,9 @@ export function ReportsScreen({
   const [cashModalType, setCashModalType] = useState<CashMovementType | null>(null);
   const [cashAmount, setCashAmount] = useState('');
   const [cashReason, setCashReason] = useState('');
+  const cashLock = useRef(false);
+  const voidLock = useRef(false);
+  const [cashSaving, setCashSaving] = useState(false);
 
   const c = settings.currencySymbol;
 
@@ -110,9 +113,9 @@ export function ReportsScreen({
   };
 
   const handleSaveCashMovement = async () => {
-    if (!cashModalType) return;
-    const parsed = parseFloat(cashAmount.replace(',', '.'));
-    if (!Number.isFinite(parsed) || parsed < 0 || (cashModalType !== 'close' && parsed === 0)) {
+    if (!cashModalType || cashLock.current) return;
+    const parsed = Number(cashAmount.trim().replace(',', '.'));
+    if (!cashAmount.trim() || !Number.isFinite(parsed) || parsed < 0 || (cashModalType !== 'close' && parsed === 0)) {
       Alert.alert('Monto inválido', 'Ingresa una cantidad mayor a 0.');
       return;
     }
@@ -124,14 +127,14 @@ export function ReportsScreen({
       close: 'Cierre de caja',
     };
 
-    await onAddCashMovement(
-      cashModalType,
-      parsed,
-      cashReason.trim() || defaultReasons[cashModalType]
-    );
-    setCashModalType(null);
-    setCashAmount('');
-    setCashReason('');
+    cashLock.current = true;
+    setCashSaving(true);
+    try {
+      await onAddCashMovement(cashModalType, parsed, cashReason.trim() || defaultReasons[cashModalType]);
+      setCashModalType(null); setCashAmount(''); setCashReason('');
+    } catch (error) {
+      Alert.alert('No se pudo guardar el movimiento', error instanceof Error ? error.message : 'Intenta nuevamente.');
+    } finally { cashLock.current = false; setCashSaving(false); }
   };
 
   const confirmVoid = (sale: Sale) => {
@@ -143,7 +146,13 @@ export function ReportsScreen({
         {
           text: 'Anular venta',
           style: 'destructive',
-          onPress: () => void onVoidSale(sale.id),
+          onPress: () => {
+            if (voidLock.current) return;
+            voidLock.current = true;
+            void onVoidSale(sale.id).catch(error => {
+              Alert.alert('No se pudo anular la venta', error instanceof Error ? error.message : 'Intenta nuevamente.');
+            }).finally(() => { voidLock.current = false; });
+          },
         },
       ]
     );
@@ -375,7 +384,7 @@ export function ReportsScreen({
         visible={Boolean(cashModalType)}
         transparent
         animationType="fade"
-        onRequestClose={() => setCashModalType(null)}
+        onRequestClose={() => { if (!cashLock.current) setCashModalType(null); }}
       >
         <KeyboardAvoidingView
           style={styles.modalBackdrop}
@@ -453,7 +462,7 @@ export function ReportsScreen({
               >
                 <Text style={styles.cancelBtnText}>Cancelar</Text>
               </Pressable>
-              <Pressable onPress={() => void handleSaveCashMovement()} style={styles.saveBtn}>
+              <Pressable disabled={cashSaving} onPress={() => void handleSaveCashMovement()} style={styles.saveBtn}>
                 <Text style={styles.saveBtnText}>Guardar</Text>
               </Pressable>
             </View>
